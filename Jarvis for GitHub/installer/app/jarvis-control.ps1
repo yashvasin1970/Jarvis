@@ -44,17 +44,46 @@ function Stop-Jarvis {
     $python = Join-Path $Root 'python\'      # base interpreter: voice pop-up, open-things add-on
     $imgTools = Join-Path $Root 'image-tools\'
     $gTools = Join-Path $Root 'google-tools\'
-    Get-CimInstance Win32_Process | Where-Object {
-        ($_.ExecutablePath -and ($_.ExecutablePath.StartsWith($venv, 'OrdinalIgnoreCase') -or
-                                 $_.ExecutablePath.StartsWith($node, 'OrdinalIgnoreCase') -or
-                                 $_.ExecutablePath.StartsWith($ollama, 'OrdinalIgnoreCase') -or
-                                 $_.ExecutablePath.StartsWith($popup, 'OrdinalIgnoreCase') -or
-                                 $_.ExecutablePath.StartsWith($imgTools, 'OrdinalIgnoreCase') -or
-                                 $_.ExecutablePath.StartsWith($gTools, 'OrdinalIgnoreCase') -or
-                                 $_.ExecutablePath.StartsWith($python, 'OrdinalIgnoreCase'))) -or
-        ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*-File*start-jarvis.ps1*')
-    } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    # 2026-11-22: Windows sometimes hides a process's file path (ExecutablePath is empty), so
+    # Jarvis's Python processes are also matched by their command line, and the sweep is
+    # repeated: on 2026-11-15 a single pass left the voice bar and the server running.
+    $prefixes = @($venv, $node, $ollama, $popup, $imgTools, $gTools, $python)
+    $rootLike = '*' + $Root.TrimEnd('\') + '\*'
+    for ($pass = 0; $pass -lt 3; $pass++) {
+        $procs = @(Get-CimInstance Win32_Process | Where-Object {
+            $exe = $_.ExecutablePath
+            # the tray icon stays (2026-11-29), so Jarvis can be started again from it
+            $_.ProcessId -ne $PID -and $_.CommandLine -notmatch 'jarvis_tray\.py' -and (
+                ($exe -and @($prefixes | Where-Object { $exe.StartsWith($_, 'OrdinalIgnoreCase') }).Count -gt 0) -or
+                ($_.Name -in 'python.exe', 'pythonw.exe', 'node.exe' -and $_.CommandLine -like $rootLike) -or
+                ($_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*-File*start-jarvis.ps1*'))
+        })
+        if ($procs.Count -eq 0) { break }
+        $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+    }
     for ($i = 0; $i -lt 20 -and (Test-JarvisUp); $i++) { Start-Sleep -Milliseconds 500 }
+}
+
+# A small Windows notification (tray balloon) while Jarvis is still starting.
+$script:Tray = $null
+function Show-Starting {
+    if ($script:Tray) { return }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $t = New-Object System.Windows.Forms.NotifyIcon
+        $ico = Join-Path $Root 'jarvis-round.ico'
+        $t.Icon = if (Test-Path $ico) { New-Object System.Drawing.Icon $ico } else { [System.Drawing.SystemIcons]::Information }
+        $t.Text = 'Jarvis is starting...'
+        $t.Visible = $true
+        $t.ShowBalloonTip(8000, 'Jarvis is starting up',
+            'This can take a few minutes after you switch on the PC. His window will open by itself when he is ready.',
+            [System.Windows.Forms.ToolTipIcon]::Info)
+        $script:Tray = $t
+    } catch { }
+}
+function Hide-Starting {
+    if ($script:Tray) { $script:Tray.Visible = $false; $script:Tray.Dispose(); $script:Tray = $null }
 }
 
 function Start-Jarvis {
@@ -66,16 +95,24 @@ function Start-Jarvis {
         Start-Process -FilePath 'conhost.exe' -ArgumentList @('--headless', 'powershell.exe',
             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Root\start-jarvis.ps1`"")
     }
-    # Startup takes 10-60 seconds; stop waiting early if the launcher gave up.
-    for ($i = 0; $i -lt 120; $i++) {
-        Start-Sleep -Seconds 1
-        if (Test-JarvisUp) { return $true }
-        if ($i -gt 5 -and (Test-Path $StatusFile)) {
-            $s = Get-Content $StatusFile -Raw
-            if ($s -match 'NOT STARTED|STOPPED:') { return $false }
+    # Startup usually takes 1-2 minutes, but the first start after switching the PC on can
+    # take 10-15 (2026-11-12: nothing is cached yet and antivirus checks every file). Keep
+    # waiting - with a notification - while the launcher says it is still starting; stop
+    # early only if it gave up.
+    try {
+        for ($i = 0; $i -lt 900; $i++) {
+            Start-Sleep -Seconds 1
+            if (Test-JarvisUp) { return $true }
+            if ($i -eq 8) { Show-Starting }
+            if ($i -gt 5 -and (Test-Path $StatusFile)) {
+                $s = Get-Content $StatusFile -Raw
+                if ($s -match 'NOT STARTED|STOPPED:') { return $false }
+            }
         }
+        return (Test-JarvisUp)
+    } finally {
+        Hide-Starting
     }
-    return (Test-JarvisUp)
 }
 
 # Opens Jarvis in its own app window (Edge app mode: no tabs or address bar),
@@ -88,7 +125,11 @@ function Open-JarvisWindow {
     else { Start-Process $Url }
 }
 
-if ($Action -eq 'stop') { Stop-Jarvis; Show-Message 'Jarvis has been stopped. Use the "Jarvis" shortcut to start it again.'; exit 0 }
+if ($Action -eq 'stop') {
+    Stop-Jarvis
+    # the tray icon reads this to say "Jarvis is stopped - click to start him"
+    try { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  Stopped by you." | Out-File -FilePath $StatusFile -Encoding utf8 } catch { }
+    Show-Message 'Jarvis has been stopped. Use the "Jarvis" shortcut to start it again.'; exit 0 }
 if ($Action -eq 'restart') { Stop-Jarvis }
 
 if (Start-Jarvis) {

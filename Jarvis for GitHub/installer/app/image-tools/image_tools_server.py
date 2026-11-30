@@ -334,7 +334,8 @@ def _ask_vision(jpeg: bytes, question: str, max_tokens: int = 900) -> str:
 
 def _is_jarvis_title(title: str) -> bool:
     # Edge app window ("OpenJarvis") or a normal Edge tab ("OpenJarvis - Personal - Microsoft Edge")
-    return title == "OpenJarvis" or title.startswith(("OpenJarvis - ", "OpenJarvis and "))
+    return title in ("Jarvis", "OpenJarvis") or title.startswith(
+        ("Jarvis - ", "Jarvis and ", "OpenJarvis - ", "OpenJarvis and "))  # renamed 2026-11-29
 
 
 def _user32():
@@ -415,6 +416,26 @@ def _window_pos(h: int) -> tuple[int, int]:
     return r.left, r.top
 
 
+MINI_TITLE = "Jarvis answer"   # the small answer window of the chat's screen button (2026-11-09)
+
+
+def _mini_aside():
+    """Move the small "Jarvis answer" window off-screen for the screenshot; returns (handle, old spot)."""
+    try:
+        u = _user32()
+        f = u.FindWindowW
+        f.argtypes, f.restype = [ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_void_p
+        h = f(None, MINI_TITLE)
+        if not h or not u.IsWindowVisible(h) or u.IsIconic(h):
+            return None, None
+        home = _window_pos(h)
+        u.SetWindowPos(h, None, -32000, -32000, 0, 0, _MOVE_ONLY)
+        time.sleep(0.15)
+        return h, home
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
 def tool_look_at_screen(question: str = "") -> str:
     """Screenshot of the main screen -> NVIDIA vision model -> its answer.
 
@@ -431,6 +452,7 @@ def tool_look_at_screen(question: str = "") -> str:
     except Exception:  # noqa: BLE001
         pass
     jarvis, home, minimized = None, None, False
+    mini, mini_home = _mini_aside()       # the small "Jarvis answer" window, if it is open
     try:
         try:
             jarvis = _front_jarvis_window()
@@ -455,6 +477,11 @@ def tool_look_at_screen(question: str = "") -> str:
                     _user32().SetWindowPos(jarvis, None, home[0], home[1], 0, 0, _MOVE_ONLY)
             except Exception:  # noqa: BLE001
                 pass
+        if mini:
+            try:
+                _user32().SetWindowPos(mini, None, mini_home[0], mini_home[1], 0, 0, _MOVE_ONLY)
+            except Exception:  # noqa: BLE001
+                pass
     jpeg = b""
     for width, quality in ((1600, 70), (1400, 62), (1280, 55), (1100, 50)):   # inline limit ~180 KB
         im = shot.copy()
@@ -473,6 +500,366 @@ def tool_look_at_screen(question: str = "") -> str:
     except Exception as exc:  # noqa: BLE001
         return f"Couldn't look at the screen right now ({exc.__class__.__name__})."
     return answer or "The vision model gave no answer; try asking again."
+
+
+# ---- attached files (added 2026-11-08: the chat's attach button saves them to
+# Desktop\Jarvis uploads, and these tools read them) -----------------------------------------
+
+def _allowed_file(path_str: str) -> Path:
+    """A file inside the Desktop folder (full path or a path relative to the Desktop)."""
+    p = Path(os.path.expandvars(os.path.expanduser((path_str or "").strip().strip('"'))))
+    if not p.is_absolute():
+        p = desktop() / p
+    p = p.resolve()
+    d = desktop().resolve()
+    if not (p == d or p.is_relative_to(d)):
+        raise PermissionError("For privacy I can only open files inside the Desktop folder.")
+    if not p.is_file():
+        raise FileNotFoundError(f"File not found: {p}")
+    return p
+
+
+def _jpeg_under(im, limit: int = 175_000) -> bytes:
+    """A JPEG of the picture small enough to send inline to the vision model."""
+    import io
+
+    jpeg = b""
+    for width, quality in ((1600, 72), (1400, 64), (1280, 56), (1100, 50), (900, 45)):
+        x = im.copy()
+        x.thumbnail((width, width))
+        buf = io.BytesIO()
+        x.save(buf, "JPEG", quality=quality)
+        jpeg = buf.getvalue()
+        if len(jpeg) < limit:
+            break
+    return jpeg
+
+
+def _enlarge_small(im):
+    """Small crops (a word, an icon, a line of text) are read far better a bit bigger."""
+    from PIL import Image
+
+    longest = max(im.size)
+    if longest < 700:
+        f = min(3.0, 900 / max(1, longest))
+        im = im.resize((max(1, round(im.width * f)), max(1, round(im.height * f))), Image.LANCZOS)
+    return im
+
+
+# Lens (added 2026-11-09): the user drew a box around part of the screen, like Google Lens.
+LENS_PROMPT = (
+    "The user drew a box around this part of their screen (like Google Lens) to ask about it. "
+    "Say exactly what it is: identify the object, product (brand and model if you can tell), plant, "
+    "animal, food, place or landmark, artwork, logo, app, website or famous person. Read any text "
+    "exactly as shown; if it isn't English, also translate it. If it's a maths or homework problem, "
+    "solve it step by step; if it's code or an error message, explain it and how to fix it. Be "
+    "specific and say when you're not sure. ")
+
+
+def _is_lens_picture(p: Path) -> bool:
+    return p.name.lower().startswith("lens-")
+
+
+def tool_look_at_image(path: str, question: str = "") -> str:
+    """A picture file (e.g. one the user attached) -> NVIDIA vision model -> its answer."""
+    try:
+        p = _allowed_photo(path)
+        im = _open_photo(p).convert("RGB")
+    except (PermissionError, FileNotFoundError, ValueError) as exc:
+        return str(exc)
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't open that picture ({exc.__class__.__name__})."
+    q = (question or "").strip() or "Describe this picture."
+    if _is_lens_picture(p):          # a part of the screen picked with Lens
+        prompt = LENS_PROMPT + "The user's question: " + q
+    else:
+        prompt = ("This is a picture the user shared with you. Answer their question about it precisely; "
+                  "read any text, numbers or code in it exactly as shown. Question: " + q)
+    try:
+        answer = _ask_vision(_jpeg_under(_enlarge_small(im)), prompt)
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't look at the picture right now ({exc.__class__.__name__})."
+    return answer or "The vision model gave no answer; try asking again."
+
+
+def tool_look_through_camera(question: str = "") -> str:
+    """Webcam (added 2026-11-12, from the user's Jarvis video): one photo -> vision model -> its
+    answer. The camera is on for about 2 s (so it can adjust to the light); nothing is saved."""
+    try:
+        import cv2
+    except ImportError:
+        return "The camera library (opencv) isn't installed, so I can't use the camera."
+    frame, cam = None, None
+    try:
+        for backend in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
+            cam = cv2.VideoCapture(0, backend)
+            if cam.isOpened():
+                break
+            cam.release()
+            cam = None
+        if cam is None:
+            return ("Couldn't open the camera. Another app may be using it, or camera access is off "
+                    "(Windows Settings > Privacy & security > Camera > let desktop apps use it).")
+        cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        t = time.time()
+        while time.time() - t < 2.0:                    # let exposure and focus settle
+            ok, f = cam.read()
+            if ok and f is not None:
+                frame = f
+    finally:
+        if cam is not None:
+            cam.release()
+    if frame is None:
+        return "The camera didn't give a picture. Another app may be using it."
+    from PIL import Image
+
+    im = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    if sum(im.convert("L").resize((64, 36)).getdata()) / (64 * 36) < 12:
+        return ("The camera picture is almost completely black: the camera may be covered. Many HP "
+                "laptops have a privacy shutter - a small slider or key next to the camera.")
+    q = (question or "").strip() or "What can you see?"
+    prompt = ("This is a photo just taken with the user's webcam; the person facing the camera is usually "
+              "the user. Answer their question about it precisely: what they're wearing or holding up "
+              "(identify objects, products, characters, text), the room. Never say who a real person is "
+              "from their face. Question: " + q)
+    try:
+        answer = _ask_vision(_jpeg_under(im), prompt)
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't look through the camera right now ({exc.__class__.__name__})."
+    return answer or "The vision model gave no answer; try asking again."
+
+
+def tool_screen_lens(question: str = "") -> str:
+    """Lens: the user draws a box around part of the screen -> just that part -> vision model."""
+    import subprocess
+
+    folder = desktop() / "Jarvis uploads"
+    script = Path(__file__).resolve().parent / "lens_picker.py"
+    try:
+        run = subprocess.run([sys.executable, "-I", str(script), str(folder), "90"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=150,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        lines = (run.stdout or "").strip().splitlines()
+        out = json.loads(lines[-1]) if lines else {"error": (run.stderr or "").strip()[-200:]}
+    except subprocess.TimeoutExpired:
+        out = {"cancelled": True}
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't open Lens ({exc.__class__.__name__})."
+    if out.get("cancelled"):
+        return ("The user closed Lens without picking anything (or didn't pick within 90 seconds). "
+                "Say so in one short sentence; don't guess what they wanted.")
+    if not out.get("path"):
+        return f"Couldn't open Lens ({out.get('error') or 'unknown problem'})."
+    answer = tool_look_at_image(out["path"], question or "What is this?")
+    return (answer + f"\n\n[The part of the screen the user picked is saved as {out['path']} (for your "
+            "use only, e.g. look_at_image for follow-up questions). If facts from the web would clearly "
+            "help (where to buy it, price, more about it), search the web. Don't mention the file.]")
+
+
+# Hands on the screen (added 2026-11-23, from the user's video "I Gave JARVIS Full Control of My
+# Computer"): show_on_screen points at things with an arrow; take_over_screen does a task with the
+# mouse and keyboard, narrating each step. Both run screen_operator.py as its own process.
+OPERATOR_FLAG = ROOT / "data" / "operator-active.json"
+
+
+def _pid_alive(pid: int) -> bool:
+    k = ctypes.WinDLL("kernel32")                              # own copy: own function signatures
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, int(pid))                 # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        return bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+    finally:
+        k.CloseHandle(h)
+
+
+def _operator_busy() -> bool:
+    try:
+        info = json.loads(OPERATOR_FLAG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if _pid_alive(info.get("pid", 0)):
+        return True
+    try:
+        OPERATOR_FLAG.unlink()                                  # left behind by a crash
+    except OSError:
+        pass
+    return False
+
+
+def _run_operator(req: dict, wait: float) -> dict | None:
+    """Start screen_operator.py with the request; return its first JSON line (the process may
+    carry on afterwards, e.g. to keep the arrow on screen)."""
+    import subprocess
+    import threading
+
+    script = Path(__file__).resolve().parent / "screen_operator.py"
+    p = subprocess.Popen([sys.executable, "-I", str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    p.stdin.write(json.dumps(req))
+    p.stdin.close()
+    box: dict = {}
+    reader = threading.Thread(target=lambda: box.setdefault("line", p.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(wait)
+    line = (box.get("line") or "").strip()
+    if not line:
+        if p.poll() is None:
+            p.kill()
+        return None
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
+def tool_show_on_screen(what: str) -> str:
+    if _operator_busy():
+        return "Jarvis is using the screen right now (taking over); wait until that finishes."
+    res = _run_operator({"mode": "point", "what": what, "seconds": 12}, wait=90)
+    if res is None:
+        return "Couldn't look at the screen just now. Try again in a moment."
+    if not res.get("found"):
+        return ("It isn't visible on the screen right now. " + (res.get("say") or "")
+                + " Tell the user briefly; suggest what to open or scroll to.")
+    return (f"An arrow is now pointing at it on the user's screen (for about 12 seconds): {res.get('target')}. "
+            f"What to tell them: {res.get('say')} Say that in one or two short sentences; don't mention "
+            "coordinates or the arrow's timing.")
+
+
+def tool_take_over_screen(task: str) -> str:
+    task = (task or "").strip()
+    if not task:
+        return "Say what you'd like me to do on the screen."
+    if _operator_busy():
+        return "Jarvis is already using the screen; wait until that finishes."
+    res = _run_operator({"mode": "operate", "task": task}, wait=330)
+    if res is None:
+        return "Couldn't take over the screen (the screen helper didn't respond). Nothing was done."
+    status = res.get("status")
+    head = {"done": "Finished.",
+            "handed_over": "Stopped on purpose right before the final step, which only the user may do.",
+            "stopped_by_user": "The user took back control, so Jarvis let go.",
+            "refused": "Stopped: that window is off limits for Jarvis.",
+            "gave_up": "Couldn't finish.",
+            "error": "Something went wrong."}.get(status, "Finished.")
+    steps = "; ".join(res.get("log") or [])[-900:]
+    return (f"{head} {res.get('summary') or ''} ({res.get('steps', 0)} steps in {res.get('seconds', 0)} s.) "
+            f"What Jarvis said along the way: {steps}\n"
+            "The user already heard every step spoken as it happened. Reply in one or two short sentences: "
+            "the outcome and anything left for them to do (e.g. which button to press, or what you need from "
+            "them). Don't list the steps again.")
+
+
+def _xml_text(xml: str, para_tag: str, text_tag: str) -> list[str]:
+    import html as html_mod
+
+    out = []
+    for para in re.findall(rf"<{para_tag}[ >].*?</{para_tag}>", xml, flags=re.S):
+        para = re.sub(r"<w:tab/>|<a:tab/>", "\t", para)
+        bits = re.findall(rf"<{text_tag}(?: [^>]*)?>(.*?)</{text_tag}>", para, flags=re.S)
+        line = html_mod.unescape("".join(bits)).strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def _read_docx(z) -> str:  # noqa: ANN001
+    return "\n".join(_xml_text(z.read("word/document.xml").decode("utf-8", "replace"), "w:p", "w:t"))
+
+
+def _read_pptx(z) -> str:  # noqa: ANN001
+    slides = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                    key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))
+    parts = []
+    for i, name in enumerate(slides, 1):
+        lines = _xml_text(z.read(name).decode("utf-8", "replace"), "a:p", "a:t")
+        parts.append(f"--- Slide {i} ---\n" + ("\n".join(lines) if lines else "(no text)"))
+    return "\n\n".join(parts)
+
+
+def _read_xlsx(z) -> str:  # noqa: ANN001
+    import html as html_mod
+
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8", "replace"), flags=re.S):
+            shared.append(html_mod.unescape("".join(re.findall(r"<t(?: [^>]*)?>(.*?)</t>", si, flags=re.S))))
+    names = re.findall(r'<sheet [^>]*name="([^"]+)"', z.read("xl/workbook.xml").decode("utf-8", "replace"))
+    sheets = sorted((n for n in z.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)),
+                    key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))
+    parts = []
+    for i, name in enumerate(sheets):
+        xml = z.read(name).decode("utf-8", "replace")
+        rows: dict[int, dict[int, str]] = {}
+        for ref, attrs, body in re.findall(r'<c r="([A-Z]+\d+)"([^>]*?)(?:/>|>(.*?)</c>)', xml, flags=re.S):
+            col_letters, row_no = re.match(r"([A-Z]+)(\d+)", ref).groups()
+            col = 0
+            for ch in col_letters:
+                col = col * 26 + ord(ch) - 64
+            v = re.search(r"<v>(.*?)</v>", body or "", flags=re.S)
+            if 't="s"' in attrs and v:
+                val = shared[int(v.group(1))] if int(v.group(1)) < len(shared) else ""
+            elif 't="inlineStr"' in attrs:
+                val = html_mod.unescape("".join(re.findall(r"<t(?: [^>]*)?>(.*?)</t>", body or "", flags=re.S)))
+            else:
+                val = html_mod.unescape(v.group(1)) if v else ""
+            if val != "":
+                rows.setdefault(int(row_no), {})[col] = val
+        title = names[i] if i < len(names) else f"Sheet {i + 1}"
+        lines = []
+        for r in sorted(rows)[:300]:
+            cells = rows[r]
+            lines.append("\t".join(cells.get(c, "") for c in range(1, min(max(cells) + 1, 31))))
+        more = f"\n(... {len(rows) - 300} more rows)" if len(rows) > 300 else ""
+        parts.append(f"--- Sheet: {title} ({len(rows)} rows) ---\n" + "\n".join(lines) + more)
+    return "\n\n".join(parts)
+
+
+def tool_read_document(path: str) -> str:
+    """Text of a Word, Excel, PowerPoint or plain-text file on the Desktop (e.g. an attachment)."""
+    import zipfile
+
+    try:
+        p = _allowed_file(path)
+    except (PermissionError, FileNotFoundError) as exc:
+        return str(exc)
+    ext = p.suffix.lower()
+    try:
+        if ext in (".docx", ".pptx", ".xlsx"):
+            with zipfile.ZipFile(p) as z:
+                text = {".docx": _read_docx, ".pptx": _read_pptx, ".xlsx": _read_xlsx}[ext](z)
+        elif ext in (".txt", ".md", ".csv", ".json", ".log", ".xml", ".html", ".htm", ".py", ".ini", ".cfg", ".tsv"):
+            raw = p.read_bytes()
+            for enc in ("utf-8-sig", "utf-16", "cp1252"):
+                try:
+                    text = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+        elif ext == ".pdf":
+            return "That's a PDF: use the pdf_extract tool with the same path to read it."
+        elif ext in (".doc", ".xls", ".ppt"):
+            return (f"{p.name} is in the old Office {ext} format, which I can't read. Ask the user to save "
+                    f"it as {ext}x (File > Save As) and attach it again.")
+        else:
+            return f"I can't read {ext or 'this kind of'} files. I can read Word, Excel, PowerPoint, text and PDF files."
+    except zipfile.BadZipFile:
+        return f"{p.name} looks damaged or isn't really a {ext} file."
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't read {p.name} ({exc.__class__.__name__})."
+    text = (text or "").strip()
+    if not text:
+        return f"{p.name} has no readable text (it may contain only pictures)."
+    limit = 30_000
+    more = f"\n\n[... {len(text) - limit} more characters not shown]" if len(text) > limit else ""
+    return f"Contents of {p.name}:\n\n{text[:limit]}{more}"
 
 
 def _youtube_id(url: str) -> str | None:
@@ -554,6 +941,355 @@ def slug(text: str) -> str:
     return "-".join(words) or "image"
 
 
+# ---- latest videos of a YouTube channel (added 2026-11-23, from the user's second video) -------
+_YT_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/124.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.8",
+               "Cookie": "CONSENT=YES+1"}
+
+
+def _yt_get(url: str) -> str:
+    req = urllib.request.Request(url, headers=_YT_HEADERS)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _yt_channel_id(channel: str) -> str | None:
+    import urllib.parse
+
+    s = (channel or "").strip()
+    m = re.search(r"(UC[A-Za-z0-9_-]{22})", s)
+    if m:
+        return m.group(1)
+    handle = re.search(r"(?:youtube\.com/)?(@[A-Za-z0-9._-]{3,})", s)
+    pages = []
+    if handle:
+        pages.append("https://www.youtube.com/" + handle.group(1))
+    elif "youtube.com/" in s:
+        pages.append(s if s.startswith("http") else "https://" + s)
+    else:
+        pages.append("https://www.youtube.com/@" + re.sub(r"[^A-Za-z0-9._-]", "", s))     # name = handle?
+    for page in pages:
+        try:
+            html_text = _yt_get(page)
+        except Exception:  # noqa: BLE001
+            continue
+        m = (re.search(r'feeds/videos\.xml\?channel_id=(UC[A-Za-z0-9_-]{22})', html_text)
+             or re.search(r'"externalId":"(UC[A-Za-z0-9_-]{22})"', html_text)
+             or re.search(r'itemprop="identifier" content="(UC[A-Za-z0-9_-]{22})"', html_text))
+        if m:
+            return m.group(1)
+    # search YouTube for the channel by name (results filtered to channels)
+    try:
+        html_text = _yt_get("https://www.youtube.com/results?search_query=" + urllib.parse.quote(s)
+                            + "&sp=EgIQAg%253D%253D")
+    except Exception:  # noqa: BLE001
+        return None
+    m = re.search(r'"channelRenderer":\{"channelId":"(UC[A-Za-z0-9_-]{22})"', html_text) or \
+        re.search(r'"channelId":"(UC[A-Za-z0-9_-]{22})"', html_text)
+    return m.group(1) if m else None
+
+
+def _ago(when) -> str:
+    from datetime import datetime, timezone
+
+    secs = (datetime.now(timezone.utc) - when).total_seconds()
+    for unit, size in (("year", 31536000), ("month", 2592000), ("week", 604800), ("day", 86400),
+                       ("hour", 3600), ("minute", 60)):
+        if secs >= size:
+            n = int(secs // size)
+            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+    return "just now"
+
+
+def tool_youtube_latest(channel: str, count: int = 5) -> str:
+    import xml.etree.ElementTree as ET
+    from datetime import datetime
+
+    cid = _yt_channel_id(channel)
+    if not cid:
+        return f"Couldn't find a YouTube channel called '{channel}'. Ask for the exact channel name or its link."
+    try:
+        feed = ET.fromstring(_yt_get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"))
+    except Exception as exc:  # noqa: BLE001
+        return f"Found the channel but couldn't read its videos ({exc.__class__.__name__}). Try again in a moment."
+    ns = {"a": "http://www.w3.org/2005/Atom", "m": "http://search.yahoo.com/mrss/"}
+    name = feed.findtext("a:title", default=channel, namespaces=ns)
+    rows = []
+    for e in feed.findall("a:entry", ns)[:max(1, min(15, int(count or 5)))]:
+        title = e.findtext("a:title", default="", namespaces=ns)
+        link = (e.find("a:link", ns).get("href") if e.find("a:link", ns) is not None else "")
+        pub = e.findtext("a:published", default="", namespaces=ns)
+        stats = e.find("m:group/m:community/m:statistics", ns)
+        views = stats.get("views") if stats is not None else None
+        try:
+            when = datetime.fromisoformat(pub.replace("Z", "+00:00"))
+            age = f"{when:%d %b %Y} ({_ago(when)})"
+        except ValueError:
+            age = pub
+        kind = "Short" if "/shorts/" in link else "video"
+        rows.append(f"{len(rows) + 1}. {title} - {kind}, published {age}"
+                    + (f", {int(views):,} views" if views and views.isdigit() else "") + f" - {link}")
+    if not rows:
+        return f"{name} has no public videos."
+    return (f"Latest uploads from the YouTube channel {name} (newest first):\n" + "\n".join(rows)
+            + "\nTo play one, open its link with open_website. Don't read the links aloud.")
+
+
+# ---- Word and Excel files (added 2026-11-23, from the user's second video) --------------------
+# Written directly as Office Open XML (no extra packages), saved in Desktop\Jarvis documents
+# (the Desktop is in OneDrive here, so they're backed up to the cloud too) and opened in Word/Excel.
+
+def _x(text: str) -> str:
+    from xml.sax.saxutils import escape
+
+    return escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(text)))
+
+
+def _runs(text: str, bold: bool = False) -> str:
+    """Text with **bold** parts as Word runs."""
+    out = []
+    for i, part in enumerate(re.split(r"\*\*(.+?)\*\*", text)):
+        if not part:
+            continue
+        b = bold or i % 2 == 1
+        out.append(f'<w:r>{"<w:rPr><w:b/></w:rPr>" if b else ""}<w:t xml:space="preserve">{_x(part)}</w:t></w:r>')
+    return "".join(out)
+
+
+def _para(text: str, style: str = "", bold: bool = False) -> str:
+    ppr = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
+    return f"<w:p>{ppr}{_runs(text, bold)}</w:p>"
+
+
+def _table_rows(lines: list[str]) -> list[list[str]]:
+    rows = []
+    for ln in lines:
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):      # the |---|---| line
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _docx(title: str, content: str) -> bytes:
+    import io
+    import zipfile
+
+    body = [_para(title, "Title")] if title else []
+    lines = (content or "").replace("\r\n", "\n").split("\n")
+    i = 0
+    while i < len(lines):
+        ln = lines[i].rstrip()
+        if ln.lstrip().startswith("|"):
+            block = []
+            while i < len(lines) and lines[i].lstrip().startswith("|"):
+                block.append(lines[i])
+                i += 1
+            rows = _table_rows(block)
+            if rows:
+                ncol = max(len(r) for r in rows)
+                width = 9000 // ncol
+                grid = "".join(f'<w:gridCol w:w="{width}"/>' for _ in range(ncol))
+                trs = []
+                for r_i, r in enumerate(rows):
+                    tcs = "".join(f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
+                                  f'{_para(r[c] if c < len(r) else "", bold=r_i == 0)}</w:tc>' for c in range(ncol))
+                    trs.append(f"<w:tr>{tcs}</w:tr>")
+                body.append('<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/>'
+                            f'</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>')
+                body.append("<w:p/>")
+            continue
+        m = re.match(r"^(#{1,3})\s+(.*)", ln)
+        if m:
+            body.append(_para(m.group(2).strip(), f"Heading{len(m.group(1))}"))
+        elif re.match(r"^\s*[-*•]\s+", ln):
+            body.append(_para("•  " + re.sub(r"^\s*[-*•]\s+", "", ln), "ListPara"))
+        elif re.match(r"^\s*\d+[.)]\s+", ln):
+            body.append(_para(ln.strip(), "ListPara"))
+        elif ln.strip():
+            body.append(_para(ln.strip()))
+        i += 1
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W}><w:body>'
+                + "".join(body) + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" '
+                'w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+                "</w:sectPr></w:body></w:document>")
+
+    def pstyle(sid, name, size, bold=True, color="1F3864", before=240, after=120):
+        return (f'<w:style w:type="paragraph" w:styleId="{sid}"><w:name w:val="{name}"/><w:basedOn w:val="Normal"/>'
+                f'<w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="{before}" '
+                f'w:after="{after}"/></w:pPr><w:rPr>{"<w:b/>" if bold else ""}<w:color w:val="{color}"/>'
+                f'<w:sz w:val="{size}"/></w:rPr></w:style>')
+    b4 = 'w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"'
+    styles = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles {W}>'
+              '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri" '
+              'w:eastAsia="Calibri"/><w:sz w:val="22"/><w:lang w:val="en-IN"/></w:rPr></w:rPrDefault>'
+              '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr>'
+              '</w:pPrDefault></w:docDefaults>'
+              '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+              + pstyle("Title", "Title", 44, color="0E0E0F", before=0, after=240)
+              + pstyle("Heading1", "heading 1", 32) + pstyle("Heading2", "heading 2", 26)
+              + pstyle("Heading3", "heading 3", 24)
+              + '<w:style w:type="paragraph" w:styleId="ListPara"><w:name w:val="List Paragraph"/>'
+              '<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/><w:ind w:left="360" w:hanging="216"/></w:pPr></w:style>'
+              '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/>'
+              '<w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/>'
+              '<w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>'
+              '</w:tblCellMar></w:tblPr></w:style>'
+              '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/>'
+              f'<w:tblPr><w:tblBorders><w:top {b4}/><w:left {b4}/><w:bottom {b4}/><w:right {b4}/>'
+              f'<w:insideH {b4}/><w:insideV {b4}/></w:tblBorders></w:tblPr></w:style></w:styles>')
+    ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/'
+          'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-'
+          'package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override '
+          'PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+          'wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/'
+          'vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.'
+            'openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.'
+            'openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            '</Relationships>')
+    drels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.'
+             'openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.'
+             'openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", document)
+        z.writestr("word/_rels/document.xml.rels", drels)
+        z.writestr("word/styles.xml", styles)
+    return buf.getvalue()
+
+
+def _sheet_rows(content: str) -> list[list[str]]:
+    import csv
+    import io
+
+    text = (content or "").replace("\r\n", "\n").strip()
+    lines = [ln for ln in text.split("\n") if ln.strip()]
+    if lines and all(ln.lstrip().startswith("|") for ln in lines):
+        return _table_rows(lines)
+    if any("\t" in ln for ln in lines):
+        return [ln.split("\t") for ln in lines]
+    return [r for r in csv.reader(io.StringIO("\n".join(lines)))]
+
+
+def _col(n: int) -> str:
+    s = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _xlsx(title: str, rows: list[list[str]]) -> bytes:
+    import io
+    import zipfile
+
+    sheet_name = re.sub(r"[\[\]:*?/\\]", "", title or "Sheet1")[:31] or "Sheet1"
+    ncol = max((len(r) for r in rows), default=1)
+    widths = [10] * ncol
+    xml_rows = []
+    for r_i, r in enumerate(rows):
+        cells = []
+        for c_i, v in enumerate(r):
+            v = (v or "").strip()
+            widths[c_i] = min(60, max(widths[c_i], len(v) + 2))
+            ref = f"{_col(c_i)}{r_i + 1}"
+            num = v.replace(",", "")
+            if r_i > 0 and re.fullmatch(r"-?\d+(\.\d+)?", num) and len(num) < 16 and not (len(num) > 1 and num.startswith("0") and "." not in num):
+                cells.append(f'<c r="{ref}"><v>{num}</v></c>')
+            elif v:
+                head = ' s="1"' if r_i == 0 else ""                      # header row: bold on grey
+                cells.append(f'<c r="{ref}" t="inlineStr"{head}><is><t xml:space="preserve">'
+                             f"{_x(v)}</t></is></c>")
+        xml_rows.append(f'<row r="{r_i + 1}">{"".join(cells)}</row>')
+    cols = "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths))
+    last = f"{_col(ncol - 1)}{max(1, len(rows))}"
+    S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    sheet = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet {S} {R}>'
+             '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+             'state="frozen"/></sheetView></sheetViews>'
+             f'<cols>{cols}</cols><sheetData>{"".join(xml_rows)}</sheetData>'
+             + (f'<autoFilter ref="A1:{last}"/>' if len(rows) > 1 else "") + "</worksheet>")
+    workbook = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook {S} {R}><sheets>'
+                f'<sheet name="{_x(sheet_name)}" sheetId="1" r:id="rId1"/></sheets>'
+                + (f'<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'
+                   f"'{_x(sheet_name)}'!$A$1:${_col(ncol - 1)}${max(1, len(rows))}</definedName></definedNames>"
+                   if len(rows) > 1 else "") + "</workbook>")
+    styles = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet {S}>'
+              '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/>'
+              '<name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill>'
+              '<fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid">'
+              '<fgColor rgb="FFE5E5E5"/><bgColor indexed="64"/></patternFill></fill></fills>'
+              '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+              '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+              '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+              '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>'
+              '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
+    ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/'
+          'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-'
+          'package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+          'spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/'
+          'vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" '
+          'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.'
+            'openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.'
+            'openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '</Relationships>')
+    wrels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.'
+             'openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.'
+             'openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+             '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+             'styles" Target="styles.xml"/></Relationships>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("xl/workbook.xml", workbook)
+        z.writestr("xl/_rels/workbook.xml.rels", wrels)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+        z.writestr("xl/styles.xml", styles)
+    return buf.getvalue()
+
+
+def tool_create_document(title: str, content: str, kind: str = "word", open: bool = True) -> str:  # noqa: A002
+    kind = (kind or "word").lower().strip()
+    excel = kind in ("excel", "xlsx", "sheet", "spreadsheet", "table", "csv")
+    title = (title or "").strip() or ("Jarvis table" if excel else "Jarvis document")
+    if not (content or "").strip():
+        return "Give the text (or table rows) to put in the file."
+    try:
+        if excel:
+            rows = _sheet_rows(content)
+            if not rows:
+                return "Couldn't find any table rows in the content."
+            data, ext = _xlsx(title, rows), ".xlsx"
+        else:
+            data, ext = _docx(title, content), ".docx"
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't make the file ({exc.__class__.__name__})."
+    folder = desktop() / "Jarvis documents"
+    folder.mkdir(parents=True, exist_ok=True)
+    base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip(" .")[:80] or "Jarvis document"
+    path = folder / f"{base}{ext}"
+    n = 2
+    while path.exists():
+        path = folder / f"{base} ({n}){ext}"
+        n += 1
+    path.write_bytes(data)
+    if open:
+        os.startfile(str(path))
+    what = "Excel spreadsheet" if excel else "Word document"
+    return (f"Saved a {what} \"{path.name}\" in the 'Jarvis documents' folder on the Desktop"
+            + (" and opened it" if open else "") + " (the Desktop is backed up by OneDrive). "
+            f"[Internal file path, for your use only: {path}] Tell the user briefly; don't read the path aloud.")
+
+
 # ---- tool ------------------------------------------------------------------------
 
 def tool_create_image(prompt: str, shape: str = "square", open: bool = True) -> str:  # noqa: A002
@@ -589,6 +1325,45 @@ def tool_create_image(prompt: str, shape: str = "square", open: bool = True) -> 
                 "name, folder, path or where it is saved in your reply, unless the user asks "
                 "where it is or the path is needed for something they asked for.")
     return "Couldn't create the picture right now (" + "; ".join(problems) + "). Try again in a minute."
+
+
+# ---- Code runner (2026-11-29, "make it like other AI models": like ChatGPT's data analysis) -------
+# Python written by Jarvis runs in a safe box (code_runner.py + code-runner\launcher.py): its own
+# folder, copies of Desktop files, no programs/network/other files, memory and time limits.
+def tool_run_code(code: str, files: list | str = "", stdin: str = "", timeout: float = 30) -> str:
+    # This helper runs in isolated mode (-I), which leaves its own folder off the import path.
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import code_runner
+
+    if isinstance(files, str):
+        files = [f.strip() for f in re.split(r"[;\n]", files) if f.strip()]
+    r = code_runner.run(code, desktop(), list(files or []), stdin or "", timeout or 30)
+    if "error" in r:
+        return r["error"]
+    if r["timed_out"]:
+        head = f"STOPPED: it was still running after {r['seconds']:.0f} s (the limit), so it was ended."
+    elif r["memory_hit"]:
+        head = "STOPPED: it used the 1.5 GB memory limit."
+    elif r["ok"]:
+        head = f"FINISHED OK in {r['seconds']:.1f} s."
+    else:
+        head = f"FAILED with an error (exit code {r['exit_code']}) after {r['seconds']:.1f} s."
+    parts = [head]
+    parts.append("PRINTED OUTPUT:\n" + (r["stdout"].strip() or "(nothing was printed - use print() to show results)"))
+    if r["stderr"].strip():
+        parts.append("ERRORS / WARNINGS:\n" + r["stderr"].strip())
+    if r["inputs"]:
+        parts.append("Files given to the code (copies): " + ", ".join(r["inputs"]))
+    if r["refused"]:
+        parts.append("Not given (only files on the Desktop can be used): " + ", ".join(r["refused"]))
+    if r["outputs"]:
+        parts.append(f"FILES IT MADE (copied to {r['saved_to']}): " + ", ".join(r["outputs"]))
+    if r["images"]:
+        parts.append("CHARTS - show them to the user by putting these lines in your reply exactly as written:\n"
+                     + "\n".join(f"![{Path(n).stem}](/v1/command/code-file/{r['run']}/{n})" for n in r["images"]))
+    return "\n\n".join(parts)
 
 
 TOOLS = {
@@ -637,6 +1412,25 @@ TOOLS = {
          "open": {"type": "boolean", "description": "Open the result on screen (default true)."}},
         ["path", "style"],
     ),
+    "look_at_image": (
+        tool_look_at_image,
+        "Look at a picture FILE (e.g. one the user attached in the chat, saved in Desktop\\Jarvis uploads, "
+        "or any picture on the Desktop) and answer a question about it with a vision AI: what's in it, "
+        "read its text, explain a diagram or error screenshot, identify things. ALWAYS call this for "
+        "attached pictures instead of guessing. (For the live screen use look_at_screen instead.)",
+        {"path": {"type": "string", "description": "Full path of the picture (Desktop only)."},
+         "question": {"type": "string", "description": "What the user wants to know about the picture."}},
+        ["path"],
+    ),
+    "read_document": (
+        tool_read_document,
+        "Read the text of a Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or plain-text file "
+        "(.txt .md .csv .json ...) on the Desktop, e.g. one the user attached in the chat (saved in "
+        "Desktop\\Jarvis uploads), so you can summarise it or answer questions about it. "
+        "For PDFs use pdf_extract; for pictures use look_at_image.",
+        {"path": {"type": "string", "description": "Full path of the file (Desktop only)."}},
+        ["path"],
+    ),
     "look_at_screen": (
         tool_look_at_screen,
         "Look at the user's screen right now (takes a screenshot and asks a vision AI about it). "
@@ -649,12 +1443,106 @@ TOOLS = {
         {"question": {"type": "string", "description": "What the user wants to know about the screen."}},
         [],
     ),
+    "look_through_camera": (
+        tool_look_through_camera,
+        "Look through the user's webcam: takes one photo and asks a vision AI about it. Use for 'can you "
+        "see me', 'what am I wearing', 'what am I holding', 'look at this' when they hold something up to "
+        "the camera, 'how do I look'. You cannot see the camera any other way, so ALWAYS call this for "
+        "such requests and never guess. The camera light comes on for about 2 seconds; nothing is saved. "
+        "(For the screen use look_at_screen; for part of the screen, screen_lens.)",
+        {"question": {"type": "string", "description": "What the user wants to know about what the camera sees."}},
+        [],
+    ),
+    "screen_lens": (
+        tool_screen_lens,
+        "Lens (like Google Lens / Circle to Search): the screen freezes and the user draws a box around "
+        "the thing they want to ask about, then a vision AI looks at just that part: identifies objects, "
+        "products, plants, animals, places, people's roles, logos; reads and translates text; solves "
+        "maths; explains code and errors. ALWAYS call this when the user says 'lens', 'use lens', 'Google "
+        "Lens', 'circle to search', 'let me show you something', 'I'll select it', or asks 'what is this' "
+        "about a part of their screen they want to point at. Waits up to 90 s for the user to draw the "
+        "box. (For the whole screen use look_at_screen.) Pass the user's question if they asked one.",
+        {"question": {"type": "string", "description": "The user's question about what they will select, if any."}},
+        [],
+    ),
+    "show_on_screen": (
+        tool_show_on_screen,
+        "Point at something on the user's screen: finds the button, icon, link, menu or setting they're "
+        "looking for and shows it with an animated arrow for about 12 seconds, and says what it is and "
+        "where. ALWAYS use this for 'show me where...', 'where is the ... button', 'where do I click to...', "
+        "'how do I find...', 'point to...', 'which button...'. It doesn't click anything (to do it for them, "
+        "use take_over_screen). It looks at the screen itself: don't ask which app or website it is, just call "
+        "it. Pass what they're looking for, in their words.",
+        {"what": {"type": "string", "description": "What the user wants to find, e.g. 'the button to create a "
+                                                    "new Instagram reel'."}},
+        ["what"],
+    ),
+    "take_over_screen": (
+        tool_take_over_screen,
+        "Take over the user's mouse and keyboard and do a task on their screen for them, step by step, "
+        "saying each step out loud: e.g. 'take over my screen and set up a new ads campaign', 'fill in this "
+        "form for me', 'do it for me', 'click through this for me'. ONLY when the user clearly asks you to "
+        "do something on the screen for them and no other tool can do it directly (opening apps, websites, "
+        "files or settings, music, volume etc. have their own tools). This tool looks at the screen itself, "
+        "and the user normally already has the right app or website open: so DON'T ask which app, website "
+        "or platform it is, and don't ask them to confirm - call it straight away. Ask first only if a detail "
+        "needed to fill something in (a name, an amount, the text to write) is missing from the request. "
+        "Pass the complete task with every detail the user gave (names, amounts, text to type). The user "
+        "can take back control at any time "
+        "(Esc, moving the mouse, or saying 'stop'). Jarvis stops by itself right before anything that "
+        "sends, posts, publishes, pays, buys, books or deletes, and never types passwords or card numbers: "
+        "that last step is the user's. Can take a few minutes. Don't announce it first; just call it.",
+        {"task": {"type": "string", "description": "The complete task, with all details the user gave."}},
+        ["task"],
+    ),
     "read_webpage": (
         tool_read_webpage,
         "Read the main text of a web page (article, blog, docs, news) from its link, so you can "
         "summarise it or answer questions about it. YouTube links return the video's transcript.",
         {"url": {"type": "string"}},
         ["url"],
+    ),
+    "run_code": (
+        tool_run_code,
+        "Run Python code on this PC in a safe box and get back what it prints. Use it whenever a result has "
+        "to be worked out exactly instead of guessed: maths and statistics, unit/date/money calculations, "
+        "analysing a CSV or Excel file from the user's Desktop (list it in `files`; in the code open it by "
+        "its file name only), making charts with matplotlib (they are saved and shown automatically), or "
+        "running and testing code the user is learning (give its input in `stdin`). Libraries: numpy, "
+        "pandas, matplotlib, openpyxl, scipy, sympy and Python's standard library. It has no internet, "
+        "can't install packages or open apps, and can only read the files given to it; files it writes "
+        "are copied to Desktop\\Jarvis code. Always print() the results. Limits: 30 s (timeout up to 120) "
+        "and 1.5 GB of memory. Python only. If it fails, read the error, fix the code and run it again.",
+        {"code": {"type": "string", "description": "The complete Python program to run."},
+         "files": {"type": "array", "items": {"type": "string"},
+                   "description": "Desktop files the code needs (full paths or names on the Desktop)."},
+         "stdin": {"type": "string", "description": "Text typed into the program's input() calls, if any."},
+         "timeout": {"type": "number", "description": "Seconds before it is stopped (default 30, max 120)."}},
+        ["code"],
+    ),
+    "youtube_latest": (
+        tool_youtube_latest,
+        "The newest videos uploaded by a YouTube channel (title, Short or video, when published, views, "
+        "link), from its name, @handle or link. Use for 'what's the latest video from ...', 'did ... post "
+        "anything new', 'play the newest ... video' (then open the link with open_website).",
+        {"channel": {"type": "string", "description": "Channel name, @handle or link."},
+         "count": {"type": "integer", "description": "How many (default 5)."}},
+        ["channel"],
+    ),
+    "create_document": (
+        tool_create_document,
+        "Make a real Word document (.docx) or Excel spreadsheet (.xlsx) and open it: saved in the 'Jarvis "
+        "documents' folder on the Desktop (backed up by OneDrive). Use for 'save this as a document', 'write "
+        "a report/letter/notes in Word', 'make a spreadsheet/table/Excel of ...', 'save it for future "
+        "reference'. kind='word': content is the text, with '# ' / '## ' headings, '- ' bullet points, "
+        "**bold** and |a|b| tables. kind='excel': content is the table, one row per line with a header row "
+        "first, as | a | b | rows or comma-separated values. Write the full, finished content yourself "
+        "(after researching if needed).",
+        {"title": {"type": "string", "description": "Document title; also the file name."},
+         "content": {"type": "string"},
+         "kind": {"type": "string", "enum": ["word", "excel"]},
+         "open": {"type": "boolean", "description": "Open it afterwards (default true)."}},
+        ["title", "content"],
     ),
     "youtube_transcript": (
         tool_youtube_transcript,

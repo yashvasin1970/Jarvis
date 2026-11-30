@@ -31,6 +31,13 @@ import threading
 import time
 from pathlib import Path
 
+# Local change (2026-11-28, "improve the speed"): measured on this PC (12 cores, 15.6 GB, often
+# short of memory): numpy/scipy's maths library reserved a buffer per core (~350 MB) and the
+# speech library's Intel MKL another ~700 MB for the tiny model - 1.6 GB in all, now ~250 MB.
+# Same words recognised; the quick check takes ~0.09 s longer with 8 threads.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("CT2_USE_MKL", "0")
+
 import httpx
 import numpy as np
 import sounddevice as sd
@@ -58,6 +65,12 @@ def _setting(name: str, default: str = "") -> str:
 API = f"http://127.0.0.1:{_setting('PORT', '8000') or '8000'}"
 # Reminders/timers (pc-tools) drop {"say": "..."} files here for the bar to speak.
 INBOX = ROOT / "voice-popup" / "inbox"
+# While Jarvis is using the screen (image-tools\screen_operator.py, added 2026-11-23) it leaves
+# OPERATOR_FLAG; the bar then steps aside and listens only for "stop", leaving OPERATOR_STOP.
+OPERATOR_FLAG = ROOT / "data" / "operator-active.json"
+OPERATOR_STOP = ROOT / "data" / "operator-stop"
+STOP_SAID = re.compile(r"^\W*(?:(?:hey|ok|okay)\W+)?(?:jarvis\W+)?(?:stop\b|that'?s enough\b|enough\b|hands off\b|"
+                       r"halt\b|cancel\b|i'?ll take (?:it )?(?:over|from here)\b|let me take over\b|my turn\b)", re.I)
 # Where the user dragged the bar to (its bottom-centre point); no file = bottom-centre of the screen.
 BAR_POS_FILE = ROOT / "data" / "voice-bar-position.json"
 RATE, FRAME = 16000, 1280            # openWakeWord wants 80 ms frames at 16 kHz
@@ -94,7 +107,16 @@ VOICE_HINT = (
     "list_reminders and cancel_reminder tools for those requests. For 'what's on my screen' or "
     "'explain this', use look_at_screen; for 'what I copied', read_clipboard (and "
     "write_clipboard to copy a result back); for links and videos, read_webpage or "
-    "youtube_transcript. For a 'morning briefing' "
+    "youtube_transcript. For 'show me where...' or 'where is the ... button', use show_on_screen; "
+    "when they ask you to do something on the screen for them ('take over my screen and...', 'do it "
+    "for me'), use take_over_screen with the full task; both look at the screen themselves, so don't "
+    "ask which app or website it is. Emails go to Gmail Drafts with save_email_draft (never sent); "
+    "calendar events with add_calendar_event (they click Save); Word or Excel files with "
+    "create_document; a channel's newest videos with youtube_latest. For 'check my PC', 'run "
+    "diagnostics', 'why is my PC slow' or battery health, call system_diagnostics and say the verdict "
+    "and only the one or two most important points. If the user asks you to check, fix, heal or "
+    "restart YOURSELF (not the PC), call jarvis_self_check with action check, fix or restart. "
+    "For a 'morning briefing' "
     "or 'brief me', call morning_briefing and follow its instructions; keep the spoken "
     "briefing under about 120 words."
 )
@@ -127,12 +149,18 @@ except Exception:  # noqa: BLE001
 # Graphics (drawn with Pillow at 3x and scaled down for smooth edges)
 # ---------------------------------------------------------------------------
 KEY = "#010203"           # window colour made transparent (outside the pill)
-# "Graphite + violet" (chosen 2026-11-07; matches the chat window).
-BG_TOP, BG_BOTTOM = (38, 36, 47), (21, 20, 26)
-OUTLINE = (118, 98, 186)
-FIELD_BG, FIELD_LINE = "#2A2735", (88, 76, 130)   # typing box
-TEXT, TEXT_DIM, TEXT_STATUS = "#EEEBF7", "#9C98AE", "#A9A5BA"
-ICON, ICON_ACTIVE, CARET = "#E4E0F2", "#C4B5FD", "#C4B5FD"
+# Earlier: "Midnight mono" (chosen 2026-11-13): black, white and silver.
+# (Was "Graphite + violet" from 2026-11-07, then Claude's palette earlier on 2026-11-13;
+# old copies in OpenJarvisackups.)
+# 2026-11-24: "Red and gold" (Iron Man). 2026-11-29 ("match the pop up to the colour pallette"):
+# "Black and blue", like the chat window since 2026-11-25 - a near-black navy pill with an electric
+# blue rim, cool white text and blue highlights (#4cc3ff, the chat's accent). The red-and-gold
+# version is backups\jarvis_voice.py.red-gold-2026-11-29.
+BG_TOP, BG_BOTTOM = (14, 24, 38), (5, 8, 12)
+OUTLINE = (58, 150, 214)
+FIELD_BG, FIELD_LINE = "#070B11", (40, 96, 146)   # typing box
+TEXT, TEXT_DIM, TEXT_STATUS = "#EAF4FF", "#8EA5BC", "#A8C2DA"
+ICON, ICON_ACTIVE, CARET = "#BFE6FF", "#4CC3FF", "#4CC3FF"
 
 
 def pill_image(w: int, h: int, radius: int) -> Image.Image:
@@ -157,7 +185,7 @@ def pill_image(w: int, h: int, radius: int) -> Image.Image:
 
 
 def orb_frames(size: int, n: int = 36) -> list[list[Image.Image]]:
-    """frames[level][i]: a glowing violet orb with slowly turning wisps; level = loudness."""
+    """frames[level][i]: a glowing blue orb with slowly turning wisps; level = loudness."""
     s = 3
     S = size * s
     c = S / 2
@@ -166,9 +194,9 @@ def orb_frames(size: int, n: int = 36) -> list[list[Image.Image]]:
     d = np.sqrt((xx - c) ** 2 + (yy - c) ** 2) / r
     base = np.zeros((S, S, 4), np.float32)
     core = np.clip(1 - d, 0, 1)
-    base[..., 0] = 62 + 120 * core ** 1.5
-    base[..., 1] = 42 + 110 * core ** 2
-    base[..., 2] = 112 + 140 * core ** 1.5
+    base[..., 0] = 8 + 92 * core ** 1.5          # deep blue rim -> bright cyan centre (2026-11-29)
+    base[..., 1] = 34 + 176 * core ** 1.3
+    base[..., 2] = 86 + 169 * core ** 1.1
     base[..., 3] = np.where(d <= 1, 255, 0)
     frames = []
     for level in range(4):
@@ -181,7 +209,7 @@ def orb_frames(size: int, n: int = 36) -> list[list[Image.Image]]:
                 a = 2 * math.pi * (i / n + k / 3)
                 ex, ey = c + math.cos(a) * r * 0.35, c + math.sin(a * 1.3) * r * 0.30
                 ew, eh = r * (0.55 + 0.1 * k), r * 0.22
-                dw.ellipse([ex - ew, ey - eh, ex + ew, ey + eh], fill=(232, 218, 255, 70 + 25 * level))
+                dw.ellipse([ex - ew, ey - eh, ex + ew, ey + eh], fill=(214, 242, 255, 70 + 25 * level))
             wisp = wisp.filter(ImageFilter.GaussianBlur(S * 0.05))
             clip = Image.new("L", (S, S), 0)
             ImageDraw.Draw(clip).ellipse([c - r, c - r, c + r, c + r], fill=255)
@@ -189,7 +217,7 @@ def orb_frames(size: int, n: int = 36) -> list[list[Image.Image]]:
             glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
             gr = r * (1.04 + 0.05 * level)
             ImageDraw.Draw(glow).ellipse([c - gr, c - gr, c + gr, c + gr],
-                                         outline=(192, 168, 255, 120 + 40 * level), width=int(S * 0.025))
+                                         outline=(76, 195, 255, 120 + 40 * level), width=int(S * 0.025))
             img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(S * 0.02)))
             # Transparent outside the orb: Tk blends it over the pill gradient.
             row.append(img.resize((size, size), Image.LANCZOS))
@@ -208,6 +236,20 @@ def _lut(stops: list[tuple[int, tuple[int, int, int]]]) -> list[int]:
                     out[ch].append(int(ca[ch] + (cb[ch] - ca[ch]) * t))
                 break
     return out[0] + out[1] + out[2]
+
+
+OUTRO_S, QUICK_OUTRO_S, BURST = 1.4, 0.55, 0.46       # orb outro: seconds, and when it bursts (0..1)
+INTRO_S, UNFOLD = 1.0, 0.4                            # orb intro: seconds, and when it starts to unfold
+
+
+def _smooth(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def _ease_out_back(x: float) -> float:
+    c1 = 1.5
+    return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2
 
 
 class GoldOrb:
@@ -254,8 +296,10 @@ class GoldOrb:
             # (A softer wide halo without the panel: on light screens it read as a tint.)
             core = np.exp(-(d / rc) ** 2) * 255 + np.exp(-(d / 0.7) ** 2) * (14 + lv * 26) * (1 if panel else 0.6)
             self.cores.append(Image.fromarray(np.clip(core, 0, 255).astype(np.uint8), "L"))
-        self.lut = _lut([(0, (0, 0, 0)), (45, (66, 30, 4)), (115, (200, 112, 22)),
-                         (180, (255, 190, 78)), (255, (255, 250, 230))])
+        # "Black and blue" ramp, the same as the chat's orb (2026-11-29): navy -> blue -> cyan ->
+        # near white. (Was "Red and gold" 2026-11-24, earlier gold, clay and "Midnight mono" silver.)
+        self.lut = _lut([(0, (0, 0, 0)), (45, (10, 34, 80)), (115, (32, 112, 214)),
+                         (180, (92, 196, 255)), (255, (232, 248, 255))])
         P, k3 = size, 3
         big = Image.new("RGB", (P * k3, P * k3), (1, 2, 3))
         mask = Image.new("L", (P * k3, P * k3), 0)
@@ -282,6 +326,19 @@ class GoldOrb:
         """Call when the orb appears: it grows in."""
         self.t0 = self.last = self.born = time.time()
         self.sparks, self.pulses = [], []
+        self.out_t0, self.out_len, self.burst_done = 0.0, OUTRO_S, False
+        self.intro_done = False
+
+    # Outro (2026-11-10, the user's request; same as the chat's SpeakingOrb): when Jarvis has
+    # finished, the orb spins up and is pulled in, collapses to a bright point, then bursts -
+    # a flash and a ring of sparks - and fades away.
+    def finish(self, quick: bool = False) -> None:
+        """Start the outro (quick = shorter, when the user stopped him)."""
+        if not self.out_t0:
+            self.out_t0, self.out_len, self.burst_done = time.time(), (QUICK_OUTRO_S if quick else OUTRO_S), False
+
+    def outro_done(self) -> bool:
+        return bool(self.out_t0) and time.time() - self.out_t0 >= self.out_len
 
     @staticmethod
     def _rot(x, y, z, ax, ay):
@@ -296,23 +353,39 @@ class GoldOrb:
     def frame_bgra(self, target: float, speaking: bool) -> bytes:
         """The orb with NO background (the user's request, 2026-11-08): premultiplied BGRA for
         a per-pixel-alpha (layered) window. Alpha = the brightest channel (red, on this ramp),
-        so dark parts are see-through and the glow lies softly over whatever is on screen."""
+        so dark parts are see-through and the glow lies softly over whatever is on screen.
+        (2026-11-13: alpha is now the brightest of the three channels, so any colour ramp works.
+        And because the "Midnight mono" glow is white, which vanishes over white windows, a soft
+        dark shadow follows the glow: the alpha, blurred at quarter size. It is barely visible on
+        dark screens and fades in and out with the orb.)"""
+        S = self.size
         rgb = np.asarray(self._gold(target, speaking), dtype=np.float32) * self.fade[..., None]
-        a = rgb[..., 0]
-        keep = a >= 4                       # drop the near-invisible tint entirely (no faint box)
-        out = np.zeros((self.size, self.size, 4), np.uint8)
-        out[keep, 0] = rgb[keep, 2]
-        out[keep, 1] = rgb[keep, 1]
-        out[keep, 2] = rgb[keep, 0]
-        out[keep, 3] = a[keep]
-        return out.tobytes()
+        a = rgb.max(axis=-1)
+        q = max(1, S // 4)
+        small = Image.fromarray(a.astype(np.uint8), "L").resize((q, q), Image.BILINEAR)
+        shadow = np.asarray(small.filter(ImageFilter.GaussianBlur(3)).resize((S, S), Image.BILINEAR),
+                            dtype=np.float32)
+        # black shadow under the glow (adds alpha, no colour)
+        alpha = a + np.minimum(shadow * 2.4, 170.0) * (1.0 - a * (1 / 255))
+        out = np.empty((S, S, 4), np.float32)
+        out[..., 0] = rgb[..., 2]
+        out[..., 1] = rgb[..., 1]
+        out[..., 2] = rgb[..., 0]
+        out[..., 3] = alpha
+        out[alpha < 4] = 0                   # drop the near-invisible tint entirely (no faint box)
+        return out.astype(np.uint8).tobytes()
 
     def _gold(self, target: float, speaking: bool) -> Image.Image:
         now = time.time()
         dt, self.last = min(0.08, now - self.last), now
         t = now - self.t0
-        grow = min(1.0, (now - self.born) / 0.5)
-        grow = 1 - (1 - grow) ** 3                                  # ease-out
+        # Intro (2026-11-10, matches the chat's): a point of light ignites, streaks of light
+        # rush in, then the orb unfolds with a little overshoot, spinning fast and settling.
+        it = min(1.0, max(0.0, (now - self.born) / INTRO_S))
+        unfold = 0.0 if it < UNFOLD else (it - UNFOLD) / (1 - UNFOLD)
+        intro_scale = 1.0 if it >= 1 else (0.04 if unfold <= 0 else 0.04 + 0.96 * _ease_out_back(unfold))
+        grow = 1.0 if it >= 1 else min(1.0, unfold / 0.55)
+        grow = 1 - (1 - grow) ** 2                                  # how formed the orb is
         if not speaking:
             target = 0.06
         self.level += (target - self.level) * (0.45 if target > self.level else 0.12)
@@ -322,15 +395,44 @@ class GoldOrb:
         if speaking and lv - self.slow > 0.12 and now - self.last_pulse > 0.28:
             self.pulses.append(now)
             self.last_pulse = now
-        self.spin += dt * (0.22 + lv * 1.0)
-        self.swirl += dt * (0.9 + lv * 3.0)
+        # Outro: u 0..1. Before BURST everything spins up and is pulled in, the orb shrinking
+        # to a bright point; then it bursts and only the flash, rings, sparks and core remain.
+        outro = bool(self.out_t0)
+        u = min(1.0, (now - self.out_t0) / self.out_len) if outro else 0.0
+        quick = self.out_len < OUTRO_S
+        gather = _smooth(u / 0.42) if outro else 0.0
+        aft = (u - BURST) / (1 - BURST) if outro and u > BURST else 0.0
+        shrink = 1.0 if not outro else (1 - 0.92 * (u / BURST) ** 2.2 if u < BURST else 0.08 * (1 - aft))
+        body = 1.0 if not outro else (1 - 0.3 * gather if u < BURST else 0.0)
+        intro_spin = 5 * (1 - unfold) ** 2 if it < 1 else 0.0
+        self.spin += dt * (0.22 + lv * 1.0) * (1 + 6 * gather + intro_spin)
+        self.swirl += dt * (0.9 + lv * 3.0) * (1 + 4 * gather + intro_spin)
         S, s = self.S, self.s
         c = S / 2
-        R = S * 0.33 * (0.78 + 0.22 * grow) * (1 + lv * 0.07)
+        R0 = S * 0.33 * (1 + lv * 0.07)
+        R = R0 * shrink * intro_scale
         img = Image.new("L", (S, S), 0)
         dr = ImageDraw.Draw(img)
-        gain = (0.5 + lv * 0.8) * (0.3 + 0.7 * grow)
+        gain = (0.5 + lv * 0.8) * (0.3 + 0.7 * grow) * body
         W = lambda w: max(1, int(round(w * s)))  # noqa: E731
+        # Intro streaks: light rushing in from all round, arriving as the orb starts to unfold
+        # (drawn about 30 times a second here; these sparks don't slow down).
+        if not self.intro_done:
+            self.intro_done = True
+            frames = UNFOLD * INTRO_S * 30
+            for i in range(56):
+                a = i / 56 * math.tau + random.random() * 0.1
+                r0 = R0 * (1.0 + random.random() * 0.25)
+                v = r0 * 0.96 / frames
+                self.sparks.append([c + math.cos(a) * r0, c + math.sin(a) * r0, -math.cos(a) * v, -math.sin(a) * v,
+                                    0, frames * (0.85 + random.random() * 0.2), 1])
+        # Intro: the igniting point of light. (The closing-in rings and the lock-in ripple were
+        # removed on 2026-11-10 at the user's request.)
+        if it < 1:
+            ig = _smooth(it / 0.18) * (1 - _smooth((it - UNFOLD) / 0.4))
+            if ig > 0.01:
+                ir = R0 * (0.03 + 0.09 * _smooth(it / UNFOLD))
+                dr.ellipse([c - ir, c - ir, c + ir, c + ir], fill=int(255 * ig))
 
         def P3(x, y, z, ax, ay):
             x, y, z = self._rot(x, y, z, ax, ay)
@@ -382,17 +484,18 @@ class GoldOrb:
                 prev = p
         # Lens ring and inner arcs around the core.
         lr = R * 0.17
-        dr.ellipse([c - lr, c - lr, c + lr, c + lr], outline=int(150 * gain + 40), width=W(1.4))
-        for k, rr in enumerate((0.25, 0.31)):
-            rr *= R
-            st = math.degrees(self.swirl * (1.6 if k else -1.2))
-            for g in range(3):
-                dr.arc([c - rr, c - rr, c + rr, c + rr], st + g * 120, st + g * 120 + 70,
-                       fill=int((90 + lv * 110) * (0.4 + 0.6 * grow)), width=W(1.8 - k * 0.6))
+        if body > 0 and lr >= 1:
+            dr.ellipse([c - lr, c - lr, c + lr, c + lr], outline=int(150 * gain + 40 * body), width=W(1.4))
+            for k, rr in enumerate((0.25, 0.31)):
+                rr *= R
+                st = math.degrees(self.swirl * (1.6 if k else -1.2))
+                for g in range(3):
+                    dr.arc([c - rr, c - rr, c + rr, c + rr], st + g * 120, st + g * 120 + 70,
+                           fill=int((90 + lv * 110) * (0.4 + 0.6 * grow) * body), width=W(1.8 - k * 0.6))
         # Ripples.
         alive = []
         for born in self.pulses:
-            age = (now - born) / 0.9
+            age = max(0.0, (now - born) / 0.9)
             if age < 1:
                 alive.append(born)
                 rr = R * (0.35 + age * 1.0)
@@ -400,8 +503,8 @@ class GoldOrb:
         self.pulses = alive
         # Embers orbiting the outside.
         for e in self.embers:
-            a = e["a"] + t * e["sp"]
-            rr = R * e["r"] * (1 + 0.04 * math.sin(t * 2 + e["fl"]))
+            a = e["a"] + t * e["sp"] + gather * 4 * (1 if e["sp"] > 0 else -1)
+            rr = R0 * intro_scale * (1 - 0.88 * gather) * e["r"] * (1 + 0.04 * math.sin(t * 2 + e["fl"]))
             x, y = c + math.cos(a) * rr, c + math.sin(a) * rr * (0.55 + 0.45 * e["z"])
             on = 0.5 + 0.5 * math.sin(t * 4 + e["fl"] * 5)
             er = s * (0.8 + 1.4 * on * e["z"])
@@ -413,6 +516,22 @@ class GoldOrb:
                 v = (0.6 + random.random() * 2.2) * s * (0.6 + lv)
                 self.sparks.append([c + math.cos(a) * rr, c + math.sin(a) * rr, math.cos(a) * v, math.sin(a) * v,
                                     0, 18 + random.random() * 30])
+        # The burst: a ring of fast sparks thrown out of the collapsed core (about 30 frames a
+        # second here, so faster and shorter-lived than the chat's).
+        if outro and u >= BURST and not self.burst_done:
+            self.burst_done = True
+            n = 45 if quick else 90
+            for i in range(n):
+                a = i / n * math.tau + random.random() * 0.12
+                v = (4 + random.random() * 9) * s * (0.8 if quick else 1)
+                self.sparks.append([c, c, math.cos(a) * v, math.sin(a) * v, 0, 10 + random.random() * 13])
+        # After the burst: a flash. (The shockwave rings were removed on 2026-11-10 at the
+        # user's request.)
+        if aft > 0:
+            fl = max(0.0, 1 - aft / 0.35)
+            if fl > 0:
+                fr = R0 * (0.12 + 0.45 * (1 - fl))
+                dr.ellipse([c - fr, c - fr, c + fr, c + fr], fill=int(255 * fl))
         live = []
         for sp_ in self.sparks:
             sp_[4] += 1
@@ -420,15 +539,21 @@ class GoldOrb:
             sp_[1] += sp_[3]
             if sp_[4] < sp_[5]:
                 live.append(sp_)
-                a = 1 - sp_[4] / sp_[5]
+                # intro streaks (7th item set) brighten as they arrive; the others fade out
+                a = 0.3 + 0.7 * sp_[4] / sp_[5] if len(sp_) > 6 and sp_[6] else 1 - sp_[4] / sp_[5]
                 dr.line([(sp_[0], sp_[1]), (sp_[0] - sp_[2] * 3, sp_[1] - sp_[3] * 3)], fill=int(230 * a), width=W(1))
         self.sparks = live[-160:]
         # Glow, core, colour.
         glow = img.filter(ImageFilter.GaussianBlur(4.5 * s))
         img = ImageChops.add(ImageChops.add(img, glow), glow.point(lambda v: v // 2))
-        core = self.cores[min(11, int(lv * 11.99))]
-        if grow < 1:
-            core = core.point(lambda v, g=grow: int(v * g))
+        if outro:   # the core flares as the orb collapses, then dies away after the burst
+            core = self.cores[11]
+            if u >= BURST:
+                core = core.point(lambda v, k=(1 - aft) ** 1.5: int(v * k))
+        else:
+            core = self.cores[min(11, int(lv * 11.99))]
+            if grow < 1:
+                core = core.point(lambda v, g=grow: int(v * g))
         img = ImageChops.add(img, core)
         small = img.resize((self.size, self.size), Image.BILINEAR)
         return Image.merge("RGB", (small, small, small)).point(self.lut)
@@ -546,6 +671,88 @@ def made_up(text: str) -> bool:
     return bool(letters) and sum(c.isascii() for c in letters) < len(letters) * 0.5
 
 
+class SpeakerMeter:
+    """Is this PC playing sound right now? (Windows' peak meter on the default speakers.)
+
+    Local change (2026-11-22): the backup "does this phrase start with Jarvis?" check ran
+    6,629 times in two weeks and woke Jarvis 19 times; on busy days (2,613 checks on
+    2026-11-19) the microphone was mostly hearing videos, music or calls from the PC
+    itself. While the speakers play, that check is skipped. The wake-word detector still
+    listens, so "Hey Jarvis" works at any time. Any failure here just turns the skipping
+    off. Must be used from one thread (the listening thread): COM is set up there."""
+
+    PLAYING_LEVEL = 0.01          # peak sample value (0..1) that counts as sound
+    HOLD_S = 2.0                  # still "playing" this long after the last sound
+
+    def __init__(self) -> None:
+        self.meter = None
+        self.opened = 0.0
+        self.failed = False
+        self.last_sound = 0.0
+
+    @staticmethod
+    def _guid(text: str):
+        class GUID(ctypes.Structure):
+            _fields_ = [("b", ctypes.c_ubyte * 16)]
+        import uuid
+        return GUID((ctypes.c_ubyte * 16)(*uuid.UUID(text).bytes_le))
+
+    @staticmethod
+    def _call(obj, index: int, argtypes: tuple, *args):
+        vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        fn = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)(vtbl[index])
+        return fn(obj, *args)
+
+    def _release(self, obj) -> None:
+        if obj:
+            try:
+                self._call(obj, 2, ())          # IUnknown::Release
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _open(self) -> None:
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitializeEx(None, 0)            # COINIT_MULTITHREADED (S_FALSE if already done)
+        enum, dev, meter = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        clsid = self._guid("BCDE0395-E52F-467C-8E3D-C4579291692E")      # MMDeviceEnumerator
+        iid_enum = self._guid("A95664D2-9614-4F35-A746-DE8DB63617E6")   # IMMDeviceEnumerator
+        iid_meter = self._guid("C02216F6-8C67-4B5B-9D00-D008E73E0064")  # IAudioMeterInformation
+        hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 23, ctypes.byref(iid_enum), ctypes.byref(enum))
+        if hr != 0:
+            raise OSError(f"CoCreateInstance 0x{hr & 0xFFFFFFFF:08X}")
+        try:
+            # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia, &device)
+            self._call(enum, 4, (ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)),
+                       0, 1, ctypes.byref(dev))
+            # IMMDevice::Activate(IID_IAudioMeterInformation, CLSCTX_ALL, NULL, &meter)
+            self._call(dev, 3, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
+                                ctypes.POINTER(ctypes.c_void_p)),
+                       ctypes.byref(iid_meter), 23, None, ctypes.byref(meter))
+        finally:
+            self._release(dev)
+            self._release(enum)
+        self._release(self.meter)
+        self.meter, self.opened = meter, time.time()
+
+    def sample(self) -> None:
+        """Call often (each audio frame): notes when the speakers last made a sound."""
+        if self.failed:
+            return
+        try:
+            if self.meter is None or time.time() - self.opened > 60:   # follow speaker/headphone changes
+                self._open()
+            peak = ctypes.c_float()
+            self._call(self.meter, 3, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(peak))
+            if peak.value >= self.PLAYING_LEVEL:
+                self.last_sound = time.time()
+        except Exception as exc:  # noqa: BLE001
+            self.failed = True
+            log.warning("Speaker meter unavailable (%s); phrase checks won't be skipped", exc)
+
+    def playing(self) -> bool:
+        return not self.failed and time.time() - self.last_sound < self.HOLD_S
+
+
 def wispr_ptt_keys() -> list[int]:
     """Wispr Flow's push-to-talk keys (Windows key codes) from its settings.
 
@@ -586,6 +793,84 @@ def speakable(text: str) -> str:
     return text[:1200]
 
 
+# Local change (2026-11-29, "why is the voice delayed after a question is asked"): the bar used to
+# wait until the WHOLE reply had been turned into speech (about 1.5 s for a usual reply, longer for
+# the first one after a start) and said nothing while a slow answer (the PC check-up: 12-17 s) was
+# being worked out. Now it starts with the first sentence while the rest is made, and if the answer
+# takes longer than VOICE_ACK seconds (JARVIS-SETTINGS.txt, default 4, 0 = off) it says a short
+# "One moment, sir." from a clip saved on this PC (made once, the first time Jarvis speaks).
+def speech_chunks(text: str) -> list[str]:
+    """The reply in pieces to speak one after another: a short first piece, then bigger ones."""
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])", text) if x.strip()]
+    chunks: list[str] = []
+    for sent in sentences:
+        limit = 60 if len(chunks) <= 1 else 260
+        if chunks and (len(chunks[-1]) < (40 if len(chunks) == 1 else 260)) \
+                and len(chunks[-1]) + len(sent) <= limit + 40 and not (len(chunks) == 1 and len(chunks[0]) >= 40):
+            chunks[-1] += " " + sent
+        else:
+            chunks.append(sent)
+    return chunks or [text]
+
+
+ACK_AFTER = float(_setting("VOICE_ACK", "4") or 4)
+ACK_LINES = ("One moment, sir.", "Just a moment, sir.", "Working on it, sir.")
+ACK_DIR = Path(__file__).resolve().parent / "cache"
+
+
+# Local change (2026-11-29, "make the orb the main character when i speak in the app, the pop up
+# should not appear"): when the Jarvis app window (title "OpenJarvis") is in front, "Hey Jarvis",
+# Ctrl+Shift and hold-to-talk start the app's own voice mode (its big orb) instead of this pop-up.
+# While the app is listening or speaking, this bar doesn't react to the wake word at all.
+APP_FLAGS = ROOT / "data" / "command"
+
+
+def app_voice_busy() -> bool:
+    """The app's voice mode is on (it touches this file every few seconds while it is)."""
+    try:
+        return time.time() - (APP_FLAGS / "app-voice-active").stat().st_mtime < 8
+    except OSError:
+        return False
+
+
+def app_in_front() -> bool:
+    """Is the Jarvis app window (Edge, title "OpenJarvis") the window in front?"""
+    try:
+        from ctypes import wintypes as wt
+
+        user32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        hwnd = user32.GetForegroundWindow()
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        if not buf.value.startswith("OpenJarvis"):
+            return False
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = k32.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            name = ctypes.create_unicode_buffer(520)
+            size = wt.DWORD(520)
+            ok = k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size))
+        finally:
+            k32.CloseHandle(h)
+        return bool(ok) and name.value.lower().endswith("msedge.exe")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def hand_to_app(text: str | None = None) -> None:
+    """Ask the Jarvis app to start its voice mode (with the request, if it was already heard)."""
+    try:
+        APP_FLAGS.mkdir(parents=True, exist_ok=True)
+        (APP_FLAGS / "app-voice-request.json").write_text(
+            json.dumps({"text": text or "", "at": time.time()}), encoding="utf-8")
+        log.info("Jarvis app is in front: handed the conversation to its orb%s", " (with the request)" if text else "")
+    except OSError as exc:
+        log.warning("Couldn't hand over to the Jarvis app: %s", exc)
+
+
 def readable(text: str) -> str:
     """The reply as shown in the bar: whole (the bar scrolls), markdown symbols
     removed, list items kept on their own lines."""
@@ -594,6 +879,58 @@ def readable(text: str) -> str:
     text = re.sub(r"^\s*[-•]\s+", "• ", text, flags=re.M)
     text = re.sub(r"[ \t]+", " ", text)
     return re.sub(r"\n\s*\n+", "\n", text).strip()
+
+
+# ---------------------------------------------------------------------------
+# Ctrl+Shift opens this pop-up (2026-11-24, the user's request)
+# ---------------------------------------------------------------------------
+# Tapping Ctrl+Shift does what saying "Hey Jarvis" (or the mic button) does: the bar opens with a
+# chime, listens, and its typing box has the cursor. Tapping it again while the bar is open closes
+# it (like the stop button). JARVIS-SETTINGS.txt: POPUP_HOTKEY=off turns it off (the older name
+# CHAT_HOTKEY is read too: the first version, the same day, opened the chat window instead).
+POPUP_HOTKEY = (_setting("POPUP_HOTKEY", "") or _setting("CHAT_HOTKEY", "on")).strip().lower() \
+    not in ("off", "no", "0", "false")
+_MODIFIERS = {0x10, 0x11, 0xA0, 0xA1, 0xA2, 0xA3}         # Shift, Ctrl (either side)
+
+
+class PopupHotkey(threading.Thread):
+    """Tap Ctrl+Shift - press both, let go, with no other key or mouse button in between - and the
+    pop-up opens (or closes, if it's open). Read with GetAsyncKeyState every 20 ms (no keyboard
+    hook), so shortcuts like Ctrl+Shift+T or Ctrl+Shift+click never trigger it."""
+
+    def __init__(self, voice: "Voice") -> None:
+        super().__init__(daemon=True)
+        self.voice = voice
+        self.gks = ctypes.windll.user32.GetAsyncKeyState
+
+    def _other_down(self) -> bool:
+        return any(self.gks(vk) & 0x8000 for vk in range(1, 255) if vk not in _MODIFIERS and vk != 0xE7)
+
+    def fire(self) -> None:
+        # The listening thread decides what it means: open the bar when it's closed (or only
+        # waiting quietly for a follow-up), close it when it's open or Jarvis is speaking.
+        log.info("Ctrl+Shift tapped (pop-up %s)", "in use" if self.voice.busy else "closed")
+        self.voice.actions.put("hotkey")
+
+    def run(self) -> None:
+        armed, since, spoiled = False, 0.0, False
+        while True:
+            time.sleep(0.02)
+            try:
+                ctrl, shift = self.gks(0x11) & 0x8000, self.gks(0x10) & 0x8000
+                if ctrl or shift:
+                    if ctrl and shift and not armed:
+                        armed, since, spoiled = True, time.time(), False
+                    if armed and not spoiled and (self._other_down() or time.time() - since > 1.5):
+                        spoiled = True                # another key, a click, or held too long
+                    continue
+                if armed and not spoiled:
+                    self.fire()
+                armed = False
+            except Exception:  # noqa: BLE001 - never let the shortcut take the voice bar down
+                log.exception("Ctrl+Shift shortcut failed")
+                armed = False
+                time.sleep(1)
 
 
 # ---------------------------------------------------------------------------
@@ -624,12 +961,14 @@ class Popup:
         self.orb_px = px(250)
         self.gold = GoldOrb(self.orb_px, panel=False)
         self.voice_level, self.orb_on, self._orb_after = 0.0, False, None
+        self.orb_outro, self._outro_restore, self._quick_outro = False, True, False
+        self.quiet = False          # quiet follow-up: listening with the bar closed (see _set_quiet)
         self.orb_win = tk.Toplevel(self.root)
         self.orb_win.withdraw()
         self.orb_win.overrideredirect(True)
         self.orb_win.attributes("-topmost", True)
         self.orb_win.geometry(f"{self.orb_px}x{self.orb_px}+0+0")
-        self.orb_win.bind("<Button-1>", lambda e: self.actions.put("stop"))
+        self.orb_win.bind("<Button-1>", lambda e: (setattr(self, "_quick_outro", True), self.actions.put("stop")))
         self.orb_win.update_idletasks()
         self.orb_xy = (0, 0)
         self.alpha_win = AlphaWindow(ctypes.windll.user32.GetParent(self.orb_win.winfo_id()) or self.orb_win.winfo_id(),
@@ -741,7 +1080,7 @@ class Popup:
         if len(self.lines) > n:                       # scroll bar
             x = self.W - px(102)
             self.track_item = c.create_rectangle(x, top + px(2), x + px(3), top + n * lh - px(2),
-                                                 fill="#3A3646", outline="")
+                                                 fill="#2A2A2D", outline="")
             self.thumb_item = c.create_rectangle(x, top, x + px(3), top, fill=ICON_ACTIVE, outline="")
         if self.input_on:
             y = top + n * lh
@@ -758,7 +1097,7 @@ class Popup:
         self.mic_item = c.create_text(self.W - px(76), oy, text="\uE720", font=self.icon_font, fill=ICON)
         r = px(9)
         stop = Image.new("RGBA", (r * 6, r * 6), (0, 0, 0, 0))
-        ImageDraw.Draw(stop).rounded_rectangle([0, 0, r * 6 - 1, r * 6 - 1], radius=r * 2, fill=(238, 234, 248, 255))
+        ImageDraw.Draw(stop).rounded_rectangle([0, 0, r * 6 - 1, r * 6 - 1], radius=r * 2, fill=(236, 236, 238, 255))
         self.stop_img = ImageTk.PhotoImage(stop.resize((r * 2, r * 2), Image.LANCZOS))
         self.stop_item = c.create_image(self.W - px(36), oy, image=self.stop_img)
         for item in (self.mic_item,):
@@ -904,12 +1243,31 @@ class Popup:
         self._scroll_to(self.scroll_target - e.delta / 120 * self.line_h * 1.5)
 
     def show(self) -> None:
+        self.quiet = False
         if not self.visible:
             self.visible = True
             self._layout()
             self.root.deiconify()
             self.root.attributes("-topmost", True)
             self.root.lift()
+
+    def _set_quiet(self, on: bool) -> None:
+        """Quiet follow-up (2026-11-11, the user's request: "once the outro is done do not open
+        the search bar"). After an answer Jarvis still listens a few seconds for a follow-up,
+        but the bar stays closed (and doesn't take the keyboard); it opens only once the user
+        actually starts talking (or holds Right Ctrl)."""
+        if on == self.quiet:
+            return
+        self.quiet = on
+        if on:
+            if self.visible and not self.orb_on:            # (normally the orb is still playing its outro)
+                self.root.withdraw()
+        elif self.visible and not self.orb_on:              # they started talking: open the bar
+            self.root.deiconify()
+            self.root.attributes("-topmost", True)
+            self.root.lift()
+            if self.input_on:
+                self.root.after(150, self._take_focus)
 
     # golden speaking orb ----------------------------------------------------------
     def _orb_place(self) -> None:
@@ -928,15 +1286,25 @@ class Popup:
         if self._orb_after is None:
             self._orb_step()
 
-    def _orb_hide(self, restore_bar: bool = True) -> None:
-        self.orb_on = False
+    def _orb_hide(self, restore_bar: bool = True, now: bool = False) -> None:
+        """Hide the orb. Unless now=True it first plays its outro (_orb_step finishes the hide)."""
+        if self.orb_on and not now:
+            if not self.orb_outro:
+                self.orb_outro, self._outro_restore = True, restore_bar
+                self.gold.finish(quick=self._quick_outro)
+                log.info("Orb outro started (%s)", "quick" if self._quick_outro else "full")
+                self._quick_outro = False
+            else:
+                self._outro_restore = self._outro_restore and restore_bar
+            return
+        self.orb_on = self.orb_outro = False
         if self._orb_after is not None:
             self.root.after_cancel(self._orb_after)
             self._orb_after = None
         self.alpha_win.clear(*self.orb_xy)                  # no stale frame next time
         self.orb_win.withdraw()
         self.voice_level = 0.0
-        if restore_bar and self.visible:                    # the bar comes back for a follow-up
+        if restore_bar and self.visible and not self.quiet:  # the bar comes back (unless it's a quiet follow-up)
             self.root.deiconify()
             self.root.attributes("-topmost", True)
             self.root.lift()
@@ -949,10 +1317,15 @@ class Popup:
         if not self.orb_on:
             return
         try:
-            if not self.alpha_win.show(self.gold.frame_bgra(self.voice_level, self.voice_level > 0), *self.orb_xy):
+            speaking = self.voice_level > 0 and not self.orb_outro
+            if not self.alpha_win.show(self.gold.frame_bgra(self.voice_level, speaking), *self.orb_xy):
                 log.warning("Orb: UpdateLayeredWindow failed (error %s)", ctypes.get_last_error())
         except Exception:  # noqa: BLE001  (a drawing glitch must never break the bar)
             log.exception("Orb frame failed")
+        if self.orb_outro and self.gold.outro_done():       # the outro has played: now hide
+            log.info("Orb outro finished")
+            self._orb_hide(self._outro_restore, now=True)
+            return
         self._orb_after = self.root.after(33, self._orb_step)
 
     def hide(self) -> None:
@@ -965,6 +1338,7 @@ class Popup:
             if self.prev_fg:                   # give focus back to what you were using
                 ctypes.windll.user32.SetForegroundWindow(self.prev_fg)
                 self.prev_fg = 0
+        self.quiet = False
 
     # typing box (Wispr Flow / keyboard) ----------------------------------------
     def set_input(self, on: bool) -> None:
@@ -991,7 +1365,7 @@ class Popup:
         Windows only lets the foreground app hand out focus; attaching to the
         foreground window's input queue for a moment is the standard way.
         """
-        if not self.input_on or not self.visible or self.orb_on:    # (bar hidden behind the orb)
+        if not self.input_on or not self.visible or self.orb_on or self.quiet:   # (bar not on screen)
             return
         u32 = ctypes.windll.user32
         self.root.update_idletasks()
@@ -1072,6 +1446,8 @@ class Popup:
                     self.set_input(value)
                 elif kind == "hint":
                     self.set_hint(value)
+                elif kind == "quiet":
+                    self._set_quiet(bool(value))
                 elif kind == "speaking_for":          # seconds of speech: follow it
                     if len(self.lines) > self.n_vis:
                         self.auto = (time.time(), max(1.0, float(value)))
@@ -1087,9 +1463,12 @@ class Popup:
         except queue.Empty:
             pass
         want_orb = self.visible and self.mode == "speaking"
-        if want_orb and not self.orb_on:
+        if want_orb and self.orb_outro:                     # talking again during the outro
+            self.orb_outro = False
+            self.gold.start()                               # grow back in
+        elif want_orb and not self.orb_on:
             self._orb_show()
-        elif not want_orb and self.orb_on:
+        elif not want_orb and self.orb_on and not self.orb_outro:
             self._orb_hide()
         if self.visible:
             speed = {"listening": 1, "thinking": 3, "speaking": 2}.get(self.mode, 1)
@@ -1112,6 +1491,89 @@ class Popup:
 # ---------------------------------------------------------------------------
 # Voice worker (wake word -> listen -> Jarvis -> speak)
 # ---------------------------------------------------------------------------
+def operator_active() -> bool:
+    """True while screen_operator.py is using the mouse and keyboard (its flag file names a live process)."""
+    try:
+        pid = int(json.loads(OPERATOR_FLAG.read_text(encoding="utf-8")).get("pid", 0))
+    except (OSError, ValueError, TypeError):
+        return False
+    k = ctypes.WinDLL("kernel32")
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, pid)
+    alive = False
+    if h:
+        code = ctypes.c_ulong()
+        alive = bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259
+        k.CloseHandle(h)
+    return alive
+
+
+class OperatorWatch(threading.Thread):
+    """Runs while the bar waits for Jarvis's reply. If that reply involves Jarvis using the screen
+    (take_over_screen), the bar hides (so it isn't in the way, and the app the user was in gets the
+    keyboard back) and listens only for "stop" / "that's enough" / "I'll take over": then it leaves
+    OPERATOR_STOP and Jarvis lets go. Uses the listening thread's tools; that thread is blocked
+    waiting for the reply meanwhile."""
+
+    def __init__(self, voice: "Voice") -> None:
+        super().__init__(daemon=True)
+        self.v = voice
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        hidden = False
+        seg, silence = None, 0.0
+        pre: collections.deque = collections.deque(maxlen=3)
+        last_check = 0.0
+        active = False
+        try:
+            while not self.done.is_set():
+                if time.time() - last_check > 0.3:
+                    last_check = time.time()
+                    active = operator_active()
+                if not active:
+                    if hidden:
+                        self.v.say("show")
+                        hidden = False
+                    self.done.wait(0.25)
+                    continue
+                if not hidden:
+                    log.info("Jarvis is using the screen: the bar steps aside and listens only for 'stop'")
+                    self.v.say("hide")
+                    hidden = True
+                    self.v.drain()
+                    seg = None
+                f = self.v.next_frame(timeout=0.3)
+                if f is None:
+                    continue
+                speaking = self.v.prob >= (SPEECH_KEEP if seg is not None else SPEECH_PROB)
+                if seg is None:
+                    if speaking:
+                        seg, silence = list(pre) + [f], 0.0
+                    pre.append(f)
+                    continue
+                seg.append(f)
+                silence = silence + FRAME / RATE if not speaking else 0.0
+                if len(seg) * FRAME / RATE > 3.5:            # too long for "stop"
+                    seg = None
+                elif silence >= 0.35:
+                    text = self.v.quick_text(seg)
+                    seg = None
+                    if text and STOP_SAID.search(text.strip()):
+                        log.info("Heard 'stop' while Jarvis was using the screen")
+                        try:
+                            OPERATOR_STOP.write_text("stop", encoding="utf-8")
+                        except OSError:
+                            pass
+        except Exception:  # noqa: BLE001 - never break the reply over this
+            log.exception("Stop listener failed")
+        finally:
+            if hidden:
+                self.v.say("show")
+
+
 class Voice(threading.Thread):
     def __init__(self, ui: queue.Queue, actions: queue.Queue, simulate: str | None) -> None:
         super().__init__(daemon=True)
@@ -1120,7 +1582,11 @@ class Voice(threading.Thread):
         self.history: list[dict] = []
         self.last_active = 0.0
         self.noise = 300.0
-        self.http = httpx.Client(base_url=API, timeout=httpx.Timeout(240, connect=5))
+        self.speakers = SpeakerMeter()            # used only from this (the listening) thread
+        self.skipped_checks = 0
+        self.busy = False                         # the bar is open (a conversation is going on)
+        # 420 s: a reply can include Jarvis using the screen for up to 4 minutes (take_over_screen).
+        self.http = httpx.Client(base_url=API, timeout=httpx.Timeout(420, connect=5))
         self.stop_flag = threading.Event()
         self.ptt = wispr_ptt_keys()               # Wispr Flow's push-to-talk shortcut
         self.ptt_label = keys_label(self.ptt)
@@ -1193,10 +1659,10 @@ class Voice(threading.Thread):
         from faster_whisper import WhisperModel
 
         try:   # use the downloaded copy; only fetch it if it's missing
-            self.quick = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=4,
+            self.quick = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=8,
                                       local_files_only=True)
         except Exception:  # noqa: BLE001
-            self.quick = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=4)
+            self.quick = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=8)
         log.info("Listening for 'Jarvis'")
         cooldown = 0.0
         pre: collections.deque = collections.deque(maxlen=4)          # 0.32 s before speech
@@ -1208,14 +1674,25 @@ class Voice(threading.Thread):
         talk_since = None
         while True:
             act = self._poll_action()
-            if act == "mic":
-                self.converse()
+            if act in ("mic", "hotkey"):              # mic button, or the Ctrl+Shift shortcut
+                if act == "hotkey" and app_in_front():
+                    if not app_voice_busy():
+                        hand_to_app()
+                else:
+                    self.converse()
                 seg = None
                 continue
-            if keys_down([TALK_KEY]):            # hold-to-talk
+            # hold-to-talk (not while Shift is down too: that's the Ctrl+Shift shortcut)
+            if keys_down([TALK_KEY]) and not keys_down([0x10]):
                 talk_since = talk_since or time.time()
                 if time.time() - talk_since >= TALK_HOLD:
                     talk_since = None
+                    if app_in_front():
+                        if not app_voice_busy():
+                            hand_to_app()
+                        self.drain()
+                        seg, cooldown = None, time.time() + 1.5
+                        continue
                     self.converse(lead=list(recent)[-6:], talk=True)
                     self.wake.reset()
                     self.drain()
@@ -1244,6 +1721,7 @@ class Voice(threading.Thread):
             self.noise = float(np.percentile(quiet, 15)) if len(quiet) > 20 else 100.0
             speaking = self.prob >= (SPEECH_KEEP if seg is not None else SPEECH_PROB)
             score = max(self.wake.predict(f).values())
+            self.speakers.sample()
             recent.append(f)
             woke, command, lead = False, None, None
 
@@ -1270,7 +1748,13 @@ class Voice(threading.Thread):
                 elif seg_silence >= 0.4:
                     spoken = len(seg) * FRAME / RATE - seg_silence
                     busy = len(checks) == checks.maxlen and time.time() - checks[0] < 60
-                    if spoken >= 0.3 and time.time() > cooldown and not busy:
+                    pc_sound = spoken >= 0.3 and self.speakers.playing()
+                    if pc_sound:                                   # probably the PC's own audio
+                        self.skipped_checks += 1
+                        if self.skipped_checks % 50 == 1:
+                            log.info("Skipping phrase checks while the PC plays sound (%d so far)",
+                                     self.skipped_checks)
+                    if spoken >= 0.3 and time.time() > cooldown and not busy and not pc_sound:
                         checks.append(time.time())
                         command = wake_command(self.quick_text(seg))
                         # Numbers only (no words), to see that phrases are being checked.
@@ -1279,9 +1763,10 @@ class Voice(threading.Thread):
                         if command:
                             # The request was in the same phrase: show the bar now,
                             # then get the request's exact words from Jarvis.
-                            self.say("show")
-                            self.say("mode", "thinking")
-                            self.say("text", ("...", True))
+                            if not app_in_front():
+                                self.say("show")
+                                self.say("mode", "thinking")
+                                self.say("text", ("...", True))
                             exact = self.transcribe(seg, timeout=30) or ""
                             command = wake_command(exact) or command
                         if command is not None:
@@ -1290,6 +1775,16 @@ class Voice(threading.Thread):
                             woke = True
                     seg, quiet_run = None, seg_silence
             pre.append(f)
+            if woke and app_voice_busy():               # the app is listening/speaking: not for us
+                self.wake.reset()
+                seg, cooldown = None, time.time() + 1.5
+                continue
+            if woke and app_in_front():
+                hand_to_app(command or None)
+                self.wake.reset()
+                self.drain()
+                seg, cooldown = None, time.time() + 1.5
+                continue
             if woke:
                 self.wake.reset()
                 self.converse(first_text=command or None, lead=lead)
@@ -1309,14 +1804,21 @@ class Voice(threading.Thread):
             return None
         for f in files:
             try:
-                fresh = time.time() - f.stat().st_mtime < 600
-                text = json.loads(f.read_text(encoding="utf-8")).get("say", "") if fresh else ""
+                age = time.time() - f.stat().st_mtime
+                note = json.loads(f.read_text(encoding="utf-8")) if age < 600 else {}
             except Exception:  # noqa: BLE001
-                text = ""
+                note, age = {}, 0
             try:
                 f.unlink()
             except OSError:
                 pass
+            # 2026-11-29: the command center's orb asks the bar to listen (as if Ctrl+Shift was tapped)
+            if note.get("listen"):
+                if age < 30:
+                    log.info("Command center orb: listening")
+                    self.actions.put("hotkey")
+                continue
+            text = note.get("say", "")
             if text:
                 return text
         return None
@@ -1380,6 +1882,7 @@ class Voice(threading.Thread):
         """Show the bar and talk until silence. first_text = request already heard;
         lead = audio from just before the wake (may hold the request's start);
         talk = started by holding the talk key (record while it's held)."""
+        self.busy = True
         try:
             self._converse(first_text, lead, talk)
         except Exception:  # noqa: BLE001 - never let one bad turn stop the wake word
@@ -1387,6 +1890,13 @@ class Voice(threading.Thread):
             self.say("input", False)
             self.say("mode", "idle")
             self.say("hide")
+        finally:
+            self.busy = False
+            while not self.actions.empty():      # e.g. a Ctrl+Shift "close" that came as it closed
+                try:
+                    self.actions.get_nowait()
+                except queue.Empty:
+                    break
 
     def _converse(self, first_text: str | None, lead: list | None, talk: bool = False) -> None:
         if time.time() - self.last_active > 180:
@@ -1428,9 +1938,12 @@ class Voice(threading.Thread):
         a typing box with the keyboard focus. Holding Wispr's shortcut, or text
         appearing in the box, hands over to Wispr and its typed text is used.
         """
+        follow_up = wait <= FOLLOW_UP_SECONDS
+        if follow_up:    # the bar stays closed until they actually start talking (2026-11-11)
+            self.say("quiet", True)
         self.say("mode", "listening")
         self.say("input", True)
-        if wait > FOLLOW_UP_SECONDS:
+        if not follow_up:
             self.say("text", ("Listening...", True))
             self.say("hint", "Speak now, or hold Right Ctrl and talk")
         else:            # follow-up: keep the last reply on screen so it can still be read
@@ -1441,18 +1954,30 @@ class Voice(threading.Thread):
         loudest, speech_peak, speech_time, best_prob = 0.0, 0.0, 0.0, 0.0
         while True:
             act = self._poll_action()
+            if act == "hotkey":                      # Ctrl+Shift
+                if follow_up and not got_speech:     # the bar is hidden, waiting quietly: open it
+                    log.info("Ctrl+Shift: opening the bar for the next request")
+                    follow_up, wait, start = False, 8, time.time()
+                    self.say("quiet", False)
+                    self.say("text", ("Listening...", True))
+                    self.say("hint", "Speak now, or hold Right Ctrl and talk")
+                else:                                # it's open: close it
+                    act = "stop"
             if act == "stop":
-                log.info("Stopped (stop button or Esc)")
+                log.info("Stopped (stop button, Esc or Ctrl+Shift)")
                 self.say("input", False)
                 sd.stop()
                 return None
             if act == "mic" and got_speech:
                 break
             if isinstance(act, tuple) and act[0] == "typed":
+                self.say("quiet", False)
                 return self._use_typed(act[1])
             if (isinstance(act, tuple) and act[0] == "typing") or keys_down(self.ptt):
+                self.say("quiet", False)
                 return self._wait_for_wispr(typing=isinstance(act, tuple))
             if keys_down([TALK_KEY]):
+                self.say("quiet", False)
                 self.say("input", False)
                 return self.hold_to_talk(chunks[-6:])
             f = self.next_frame(timeout=0.5)
@@ -1476,6 +2001,8 @@ class Voice(threading.Thread):
                 elif voiced >= 3:
                     got_speech, speech_time = True, 3 * FRAME / RATE
                     speech_peak = rms
+                    if follow_up:                # they're talking: open the bar now
+                        self.say("quiet", False)
             else:
                 voiced = 0
                 if got_speech:
@@ -1496,6 +2023,19 @@ class Voice(threading.Thread):
                  "speech %.1f s of %.1f s", "heard speech" if got_speech else "nothing heard", best_prob,
                  SPEECH_PROB, self.noise, loudest, speech_time, len(chunks) * FRAME / RATE)
         if not got_speech:
+            # Local change (2026-11-22): 20 of 47 requests had ended here as "nothing heard" and
+            # the bar just closed. Several were clearly spoken but scored a little low on the
+            # speech detector (e.g. 0.40 with the mic 7x louder than the room). So when
+            # something loud and partly speech-like was heard, ask Jarvis's recogniser anyway
+            # (it ignores noise, and made-up phrases are filtered out). If there really was
+            # nothing, say so instead of disappearing.
+            if not follow_up and best_prob >= 0.15 and loudest >= max(4 * self.noise, 400.0):
+                log.info("Not clearly speech, but something loud was heard: checking it with the recogniser")
+                return self._understand(chunks)
+            if not follow_up:
+                self.say("text", ("I didn't hear a request. Say \"Jarvis\" again, or hold Right Ctrl "
+                                  "while you talk.", False))
+                time.sleep(2.5)
             return None
         return self._understand(chunks, again=lambda: self.listen(wait))
 
@@ -1575,7 +2115,7 @@ class Voice(threading.Thread):
         last, act = time.time(), None
         while time.time() - last < (20 if typing else 10):
             act = self._poll_action()
-            if act == "stop":
+            if act in ("stop", "hotkey"):
                 break
             if isinstance(act, tuple) and act[0] == "typed":
                 return self._use_typed(act[1])
@@ -1597,6 +2137,13 @@ class Voice(threading.Thread):
     def reply(self, text: str) -> bool:
         self.say("mode", "thinking")
         self.history.append({"role": "user", "content": text})
+        watch = OperatorWatch(self)          # listens for "stop" if Jarvis takes over the screen
+        watch.start()
+        self._ack_until = 0.0
+        ack = threading.Timer(ACK_AFTER, self._say_ack) if ACK_AFTER > 0 else None
+        if ack:
+            ack.daemon = True
+            ack.start()
         try:
             model = self.http.get("/v1/info").json().get("model", "")
             r = self.http.post("/v1/chat/completions", json={
@@ -1609,45 +2156,114 @@ class Voice(threading.Thread):
             self.say("text", ("Sorry, Jarvis didn't answer. Is it running?", False))
             time.sleep(3)
             return False
+        finally:
+            if ack:
+                ack.cancel()
+            watch.done.set()
+            watch.join(timeout=5)
+            self.drain()
         log.info("Reply: %s", answer)
         self.history.append({"role": "assistant", "content": answer})
         self.say("text", (readable(answer), False))
         self.speak(speakable(answer))
         return True
 
+    def _synth(self, text: str):
+        wav = self.http.post("/v1/speech/synthesize", json={"text": text}).content
+        return sf.read(io.BytesIO(wav), dtype="float32")
+
+    def _say_ack(self) -> None:
+        """'One moment, sir.' while a slow answer is worked out (only from a saved clip)."""
+        try:
+            clips = sorted(ACK_DIR.glob("ack-*.wav"))
+            if not clips:
+                return
+            data, sr = sf.read(str(random.choice(clips)), dtype="float32")
+            sd.play(data, sr)
+            self._ack_until = time.time() + len(data) / sr
+            log.info("Said a 'one moment' while the answer was worked out")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Couldn't say 'one moment': %s", exc)
+
+    def _save_acks(self) -> None:
+        """Make the 'one moment' clips once, right after Jarvis has spoken (his voice is loaded)."""
+        try:
+            ACK_DIR.mkdir(exist_ok=True)
+            for n, line in enumerate(ACK_LINES):
+                f = ACK_DIR / f"ack-{n}.wav"
+                if not f.exists():
+                    f.write_bytes(self.http.post("/v1/speech/synthesize", json={"text": line}).content)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Couldn't save the 'one moment' clips: %s", exc)
+
     def speak(self, text: str) -> None:
         if not text:
             return
         self.say("mode", "speaking")
-        try:
-            wav = self.http.post("/v1/speech/synthesize", json={"text": text}).content
-            data, sr = sf.read(io.BytesIO(wav), dtype="float32")
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Speech failed: %s", exc)
-            return
-        sd.play(data, sr)
-        start = time.time()
-        end = start + len(data) / sr
-        self.say("speaking_for", len(data) / sr)     # the bar scrolls along with the voice
-        mono = data if data.ndim == 1 else data.mean(axis=1)
-        while time.time() < end:
-            if self._poll_action() == "stop":
-                sd.stop()
-                self.actions.put("stop")   # also end the conversation
+        chunks = speech_chunks(text)
+        ready: queue.Queue = queue.Queue()
+        cancel = threading.Event()
+
+        def make() -> None:                  # turns the next pieces into speech while one plays
+            for piece in chunks:
+                if cancel.is_set():
+                    break
+                try:
+                    ready.put(self._synth(piece))
+                except Exception as exc:  # noqa: BLE001
+                    ready.put(exc)
+                    break
+            ready.put(None)
+
+        threading.Thread(target=make, daemon=True, name="speech-maker").start()
+        if getattr(self, "_ack_until", 0) > time.time():      # let "one moment" finish first
+            time.sleep(self._ack_until - time.time())
+        k = None
+        first = True
+        stopped = False
+        while not stopped:
+            item = ready.get()
+            if item is None:
                 break
-            if keys_down([TALK_KEY]):      # holding the talk key interrupts: you're replying
-                sd.stop()
+            if isinstance(item, Exception):
+                log.warning("Speech failed: %s", item)
                 break
-            # How loud the voice is right now drives the orbs (2026-11-08: real loudness).
-            i = int((time.time() - start) * sr)
-            seg = mono[i:i + sr // 20]
-            amp = float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
-            self.say("voice", min(1.0, amp * 6))
-            self.say("level", 2 if amp > 0.04 else 1)
-            time.sleep(0.05)
+            data, sr = item
+            sd.play(data, sr)
+            start = time.time()
+            end = start + len(data) / sr
+            mono = data if data.ndim == 1 else data.mean(axis=1)
+            if first:
+                # the bar scrolls along with the voice: estimate the whole reply from the first piece
+                share = len(chunks[0]) / max(1, len(text))
+                self.say("speaking_for", (len(data) / sr) / max(share, 0.05))
+                # The orb follows the voice relative to the reply's own loudness, so it looks the
+                # same whatever VOICE_VOLUME is (2026-11-25; was a fixed x6 for the old voice).
+                k = 0.3 / max(float(np.sqrt(np.mean(mono * mono))) if len(mono) else 0.05, 0.01)
+                first = False
+            while time.time() < end:
+                if self._poll_action() in ("stop", "hotkey"):      # stop button, Esc or Ctrl+Shift
+                    sd.stop()
+                    self.actions.put("stop")   # also end the conversation
+                    stopped = True
+                    break
+                if keys_down([TALK_KEY]):      # holding the talk key interrupts: you're replying
+                    sd.stop()
+                    stopped = True
+                    break
+                # How loud the voice is right now drives the orbs (2026-11-08: real loudness).
+                i = int((time.time() - start) * sr)
+                seg = mono[i:i + sr // 20]
+                amp = float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
+                self.say("voice", min(1.0, amp * k))
+                self.say("level", 2 if amp * k > 0.24 else 1)
+                time.sleep(0.05)
+        cancel.set()
         self.say("voice", 0.0)
         self.say("level", 0)
         self.drain()                         # don't treat our own voice as the next request
+        if ACK_AFTER > 0 and not first and len(list(ACK_DIR.glob("ack-*.wav"))) < len(ACK_LINES):
+            threading.Thread(target=self._save_acks, daemon=True, name="ack-saver").start()
 
 
 def main() -> None:
@@ -1660,8 +2276,12 @@ def main() -> None:
     if "--type-after" in sys.argv:   # test: pretend Wispr types TEXT after SECONDS
         i = sys.argv.index("--type-after")
         popup.test_typing = (float(sys.argv[i + 1]), sys.argv[i + 2])
-    Voice(ui, actions, simulate).start()
-    log.info("Voice pop-up started%s", " (simulation)" if simulate else "")
+    voice = Voice(ui, actions, simulate)
+    voice.start()
+    if POPUP_HOTKEY and not simulate:
+        PopupHotkey(voice).start()
+    log.info("Voice pop-up started%s%s", " (simulation)" if simulate else "",
+             ", Ctrl+Shift opens it" if POPUP_HOTKEY and not simulate else "")
     popup.root.mainloop()
 
 

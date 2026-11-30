@@ -225,6 +225,22 @@ $BasePy = (Get-Output $Uv @('python', 'find', $PythonVersion)) -split "`r?`n" | 
 if (-not $BasePy -or -not (Test-Path $BasePy)) { Fail 'Python was installed but could not be found.' }
 $BasePy = "$BasePy".Trim()
 Write-Log "Python: $BasePy"
+# uv's Python ships sqlite3.dll unsigned, and Windows Smart App Control may block it (it did on
+# the PC this kit was made on). Use python.org's signed copies instead (ensure-packages.ps1
+# repeats this check before every start, e.g. after a Python update).
+$signedSqlite = Join-Path $Kit 'app\tools\signed-sqlite'
+$pyDlls = Join-Path (Split-Path $BasePy) 'DLLs'
+foreach ($f in 'sqlite3.dll', '_sqlite3.pyd') {
+    $mine = Join-Path $pyDlls $f
+    $signed = Join-Path $signedSqlite $f
+    if (-not (Test-Path $signed) -or -not (Test-Path $pyDlls)) { continue }
+    if ((Test-Path $mine) -and (Get-AuthenticodeSignature $mine).Status -eq 'Valid') { continue }
+    try {
+        if ((Test-Path $mine) -and -not (Test-Path "$mine.blocked-bak")) { Rename-Item $mine -NewName "$f.blocked-bak" -ErrorAction Stop }
+        Copy-Item $signed $mine -Force -ErrorAction Stop
+        Write-Log "Python: put python.org's signed $f in place."
+    } catch { Write-Log "Python: could not put the signed $f in place: $_" }
+}
 
 # ---- 4. Jarvis program ------------------------------------------------------------------
 Step 4 'Unpacking the Jarvis program'
@@ -293,7 +309,7 @@ Pop-Location
 
 # ---- 8. Add-on tools and the voice bar ---------------------------------------------------
 Step 8 'Setting up the extra tools and the "Hey Jarvis" voice bar'
-foreach ($name in 'image-tools', 'google-tools', 'voice-popup') {
+foreach ($name in 'image-tools', 'google-tools', 'voice-popup', 'code-runner') {   # code-runner: run_code (2026-11-30)
     $dir = Join-Path $Root $name
     New-Item -ItemType Directory -Force $dir | Out-Null
     New-Venv (Join-Path $dir '.venv')
@@ -324,9 +340,25 @@ if (-not (Test-Path $settings)) {
         '# CITY  - your home city for weather and the morning briefing.',
         '# PORT  - where the Jarvis web chat runs on this PC (http://127.0.0.1:PORT). Leave it at 8000.',
         '# GPU   - cuda = use the NVIDIA graphics card for voice; cpu = don''t.',
+        '# VOICE_POLISH - on = Jarvis''s voice gets a subtle "AI assistant" finish; off = plain voice.',
+        '# VOICE_VOLUME - how loud his voice is: normal (quiet), loud, or louder.',
+        '# VOICE_ACK - says "One moment, sir." if an answer takes longer than this many seconds (0 = never).',
+        '# VOICE_PRELOAD - off = his speaking voice loads the first time he speaks (saves about 2.7 GB',
+        '#                 of memory; that first spoken reply takes a little longer); on = load it at start.',
+        '# VOICE_WORDS - names and words you often say, so Jarvis hears and spells them right',
+        '#               (apps, people, places), as a short sentence.',
+        '# POPUP_HOTKEY - on = tapping Ctrl+Shift (press both, let go) opens the Jarvis voice pop-up,',
+        '#                like saying "Hey Jarvis" (talk, or type in its box); tapping again closes it.',
+        '#                off = no shortcut.',
         "CITY=$City",
         "PORT=$Port",
-        "GPU=$(if ($UseGpu) { 'cuda' } else { 'cpu' })")
+        "GPU=$(if ($UseGpu) { 'cuda' } else { 'cpu' })",
+        'VOICE_POLISH=on',
+        'VOICE_VOLUME=loud',
+        'VOICE_ACK=4',
+        'VOICE_PRELOAD=off',
+        'VOICE_WORDS=Open WhatsApp, Spotify, YouTube.',
+        'POPUP_HOTKEY=on')
     if ($CustomDesktop) { $lines += "DESKTOP=$DesktopDir" }
     if ($JarvisHome -ne (Join-Path $env:USERPROFILE '.openjarvis')) { $lines += "JARVIS_HOME=$JarvisHome" }
     [IO.File]::WriteAllLines($settings, [string[]]$lines, (New-Object Text.UTF8Encoding $false))
@@ -342,7 +374,8 @@ $toml = Get-Content (Join-Path $Kit 'config-template.toml') -Raw
 $map = @{
     '{{DATE}}' = (Get-Date -Format 'yyyy-MM-dd'); '{{ROOT}}' = $Root; '{{PORT}}' = "$Port"
     '{{SPEECH_DEVICE}}' = $(if ($UseGpu) { 'cuda' } else { 'cpu' })
-    '{{COMPUTE_TYPE}}'  = $(if ($UseGpu) { 'float16' } else { 'int8' })
+    '{{SPEECH_MODEL}}'  = $(if ($UseGpu) { 'large-v3-turbo' } else { 'small' })
+    '{{COMPUTE_TYPE}}'  = $(if ($UseGpu) { 'int8_float16' } else { 'int8' })
     '{{J_NODE}}'     = (J (Join-Path $Root 'tools\node\node.exe'))
     '{{J_MCPFS}}'    = (J (Join-Path $fs 'node_modules\@modelcontextprotocol\server-filesystem\dist\index.js'))
     '{{J_DESKTOP}}'  = (J $DesktopDir)
@@ -355,7 +388,11 @@ $map = @{
 }
 foreach ($k in $map.Keys) { $toml = $toml.Replace($k, $map[$k]) }
 [IO.File]::WriteAllText($config, $toml, (New-Object Text.UTF8Encoding $false))   # TOML: no BOM
-if (-not (Test-Path (Join-Path $JarvisHome 'SOUL.md'))) { Copy-Item (Join-Path $Kit 'home\SOUL.md') $JarvisHome }
+if (-not (Test-Path (Join-Path $JarvisHome 'SOUL.md'))) {
+    # the personality; {{DESKTOP}} becomes this PC's Desktop folder (the only folder the file tools use)
+    $soul = [IO.File]::ReadAllText((Join-Path $Kit 'home\SOUL.md')).Replace('{{DESKTOP}}', $DesktopDir)
+    [IO.File]::WriteAllText((Join-Path $JarvisHome 'SOUL.md'), $soul, (New-Object Text.UTF8Encoding $false))
+}
 
 # ---- 10. Shortcuts, guide and starting at sign-in -----------------------------------------
 Step 10 'Creating the Desktop shortcuts'
@@ -376,6 +413,9 @@ New-Shortcut (Join-Path $JarvisFolder 'Save Google setting (copy it first).lnk')
     "--headless powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File `"$Root\save-google-setting.ps1`"" 7
 New-Shortcut (Join-Path $JarvisFolder 'Uninstall Jarvis.lnk') (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
     "-NoProfile -ExecutionPolicy Bypass -File `"$Root\uninstall.ps1`"" 1
+# A proper installed app (2026-11-29): Start menu entry + Settings > Apps > Installed apps entry.
+try { & (Join-Path $Root 'register-app.ps1') | ForEach-Object { Write-Log $_ } }
+catch { Write-Log "register-app failed: $_ (Jarvis still works from the Desktop shortcut)" }
 New-Shortcut (Join-Path $DesktopDir 'Jarvis.lnk') $conhost "--headless $ps `"$Root\jarvis-control.ps1`" open" 7
 
 $guide = Get-Content (Join-Path $Kit 'guide-template.txt') -Raw

@@ -10,7 +10,13 @@ START / OPEN
   a few minutes if it is repairing itself after an update).
 
   Jarvis always opens on a new, empty chat. Your earlier chats are in the
-  list on the left; click one to carry on with it.
+  list on the left, grouped by day; click one to carry on with it.
+  The chat window is laid out like ChatGPT and Gemini: "New chat", search and your chats
+  on the left (Settings at the bottom, the other pages under "More"); the AI model's name
+  at the top (click it to change model); quick buttons under the message box on the home
+  screen ("Check my PC", "Brief me" and "Weather" ask straight away). Jarvis's blue reactor
+  emblem sits beside each answer; while he works, his animated orb takes its place. Copy / read aloud are under the
+  newest answer, and a round down-arrow jumps back to the latest message.
 
   Pin it: right-click the "Jarvis" icon on your Desktop > "Show more options"
   > "Pin to taskbar" and/or "Pin to Start".
@@ -32,6 +38,23 @@ WHAT YOU CAN ASK
                        "Show my scheduled tasks."   "Cancel the tech news task."
      Daily tasks run only while Jarvis is running. Each run's answer is saved
      in the "Scheduled task results" folder here.
+
+  Helpers - Jarvis makes his own little AI for a repetitive job:
+    "Make a helper that every weekday at 7am saves today's weather and top news to a
+     note in my JARVIS folder."
+    "Make a helper that, whenever I ask, sorts the files in my Desktop Downloads folder
+     into folders by type."
+    "What helpers do you have?"   "Run my news note helper."
+    "Change the news helper to Mondays 9am."   "Pause / delete the news helper."
+  Jarvis writes the helper's job, picks only the tools it needs, and does a trial run
+  straight away so you can see it works. Timetables: "daily 7am", "weekdays 6:30pm",
+  "every monday 9am", "weekends 10am", "monthly 1st 10am", "every 2 hours" (15 minutes
+  at least) or "only when I ask".
+  Every run's report is saved in the "Helper results" folder here; runs that happen on
+  their own also pop up a "Jarvis helper" notification. Helpers also show on the Agents
+  page. To stay safe, a helper can't take over the screen, use the camera, lock the PC,
+  send emails (drafts only), delete things or make other helpers. Like daily tasks, they
+  run only while Jarvis is running.
   Pictures ........... "Make a picture of a sunset over the sea, oil painting style."
                        "Create a wide wallpaper of misty mountains."  (or "tall" for a phone)
      Made by NVIDIA's free FLUX image model (same key), about 10-20 seconds;
@@ -44,7 +67,19 @@ WHAT YOU CAN ASK
      A "Jarvis" notification pops up and the voice bar says it out loud.
      They only go off while Jarvis is running.
   Sound & music ...... "Volume to 30."  "Mute."  "Pause the music."  "Next song."
+  Play music ......... "Play Believer by Imagine Dragons."  Opens it on YouTube in your browser
+                       ("on Spotify" searches the Spotify app instead).
   Screen & PC ........ "Brightness to 50."  "Take a screenshot."  "Lock my PC."  "How much battery is left?"
+  PC check-up ........ "Check my PC."  "Run system diagnostics."  "Why is my laptop slow?"
+                       About 5 seconds, changes nothing: processor and memory (and the busiest
+                       apps), drive space and health, battery wear, graphics temperature, Wi-Fi
+                       and internet, antivirus and firewall, Windows Update, and crashes or
+                       sudden shutdowns in the last 7 days. What needs attention comes first.
+  Self-check ......... "Jarvis, check yourself."  "Fix yourself."  "Restart yourself."
+     Jarvis checks his own parts (server, tool helpers, voice bar, listening, internet, key,
+     memory, disk) and repairs what he can. He also heals himself: restarted automatically if
+     he stops answering or gets stuck starting; helpers and the voice bar come back by
+     themselves. Repairs are listed in logs\self-heal.log.
   Memory ............. "Remember that my exam is on the 20th."  "What do you remember about me?"
   PDFs ............... "Summarise the PDF called notes on my Desktop."  (PDFs on the Desktop only)
   Photo editing ...... "Remove the background from the photo called me.jpg on my Desktop."
@@ -55,26 +90,77 @@ WHAT YOU CAN ASK
                        Weather for {{CITY}}, your calendar and email (once set up),
                        today's reminders and top news.
   Weather ............ "Will it rain tomorrow?"  "Weather in London this week?"
+  Directions ......... "Directions to the airport."  "How do I walk to the station?"
+                       Opens the route in Google Maps (by car unless you say walking,
+                       bus/train or cycling).
   Your screen ........ "What's on my screen?"  "Explain this error."
-                       Or click the eye icon on the right of the chat box (next to the
-                       microphone). Type a question first, or just click it. The Jarvis
-                       window steps aside for a split second so Jarvis can see behind it.
+                       Or click the screen-with-an-eye icon on the right of the chat box (next to
+                       the microphone). Type a question first, or just click it. The Jarvis
+                       window minimizes and a small "Jarvis answer" window opens in the
+                       bottom-right corner, on top of your other windows, with the answer. In it
+                       you can type a follow-up, click its eye to look again, or click "Open
+                       Jarvis" to bring the main window back. The chat keeps them too.
                        (The screenshot goes to the NVIDIA AI to be understood.)
+  Lens ............... like Google Lens: click the dashed-box-with-an-arrow button on the left of the
+                       chat box (next to the +), or say "Hey Jarvis, lens". Your screen
+                       freezes; drag a box around anything (a product, plant, word, maths
+                       question, error, sign in another language) and let go. Jarvis says what
+                       it is, reads and translates text, solves problems, and searches the web
+                       if that helps. Type a question first ("where can I buy this?") or just
+                       click. Esc or a right-click closes it. Only the part you boxed is kept
+                       (in "Jarvis uploads" on your Desktop) and sent to the NVIDIA AI.
+  Camera ............. "Look through the camera - what am I holding?"  "Read this label."
+                       One webcam picture goes to the NVIDIA AI; nothing is kept. Dark picture?
+                       Open the camera's privacy shutter. It won't say who someone is from their face.
+  Show me where ...... "Show me where the button to make a new reel is."  An arrow points at it
+                       on your screen for about 12 seconds and Jarvis says what it is.
+  Do it for me ....... "Take over my screen and set up a new ads campaign called ..." Jarvis
+                       clicks and types for you and says each step out loud. Esc, moving the
+                       mouse, any key, or saying "stop" gives you control back at once. He stops
+                       before the final Send/Post/Publish/Pay/Buy/Delete click (that one is
+                       yours), never types passwords or card numbers, and won't work in command
+                       windows, the registry, Task Manager or security apps. Give every detail
+                       in the request; each step takes a few seconds.
+  Attach files ....... click the + in the chat box > "Attach pictures or files", drag files onto
+                       the box, or paste a picture (Ctrl+V), then ask about it: "What's in this photo?" "Summarise this PDF."
+                       Pictures, PDFs, Word, Excel, PowerPoint and text files work.
+                       They are saved in the "Jarvis uploads" folder on your Desktop.
   What you copied .... copy some text, then: "Summarise what I copied."  "Translate it to Hindi."
                        "Fix the grammar and copy it back." -> then just paste (Ctrl+V).
   Links & videos ..... "Summarise this article: https://..."  "What's this YouTube video about? <link>"
+  New on YouTube ..... "What's the latest video from MrBeast?" -> then "play it".
+  Word & Excel ....... "Save a summary of this as a Word document."  "Make an Excel sheet of these
+                       prices."  Saved in "Jarvis documents" on your Desktop and opened.
   Email & calendar ... "Any important emails today?"  "What's on my calendar tomorrow?"
-                       (read-only) Needs the one-time setup below.
+                       "Draft an email to ravi@example.com about ..." -> saved in Gmail Drafts;
+                       Jarvis never sends - you check it and press Send in Gmail.
+                       "Add a meeting tomorrow at 6:30 pm" -> Google Calendar opens filled in;
+                       you click Save. Needs the one-time setup below.
+  Several steps ...... "Find out what example.com offers, save a summary as a Word document and
+                       draft an email about it."
 
-  Jarvis can only see and change files inside your Desktop folder. It can't
-  touch anything else on the PC.
+  Jarvis's file tools can only see and change files inside your Desktop folder.
+  The one exception is when you ask him to take over the screen: then he uses
+  the mouse and keyboard like you would, while you watch.
+
+CTRL+SHIFT = THE VOICE POP-UP, ANYWHERE
+  Tap Ctrl and Shift together (press both, let go) from any app: the Jarvis pop-up
+  opens as if you'd said "Hey Jarvis" - talk, or type in its box and press Enter.
+  Tap again to close it. Ctrl+Shift+<key> shortcuts still work as normal. Turn it
+  off with POPUP_HOTKEY=off in JARVIS-SETTINGS.txt.
 
 "HEY JARVIS" VOICE BAR
-  Say "Hey Jarvis" (plain "Jarvis" often works too). A small bar pops up at
+  Say "Hey Jarvis" (plain "Jarvis" often works too, except while the PC is
+  playing sound such as a video or music). A small bar pops up at
   the bottom of the screen. Say what you want, e.g. "open Spotify",
-  "open my Downloads folder", "what's the weather?". Jarvis answers out loud,
-  and for a few seconds after you can just keep talking. While he speaks, the
-  bar steps aside for a glowing golden orb; click the orb to stop him talking.
+  "open my Downloads folder", "what's the weather?". Jarvis answers out loud.
+  If he didn't catch your request, the bar says so: say "Jarvis" again, or
+  hold Right Ctrl while you talk.
+  While he speaks, the bar steps aside for a glowing red-and-gold orb that ignites from
+  a point of light and unfolds; when he finishes, the orb collapses and bursts in
+  a bright flash of sparks, and nothing stays on screen. For about 6 seconds he
+  still listens, so you can just keep talking: the bar opens again as soon as you
+  start. Click the orb to stop him talking.
   Move the bar: press on it (not on its buttons or the typing box) and drag it
   anywhere; it remembers the spot. Double-click it to put it back.
   HOLD-TO-TALK (best in a noisy room): hold the RIGHT Ctrl key, say your
@@ -89,11 +175,21 @@ TALK IN THE CHAT WINDOW
   Settings (left sidebar) > Speech > switch on "Speech-to-Text",
   "Text-to-Speech" and "Speak replies automatically". Then use the microphone
   button in the message box. The first spoken reply after installing can take
-  a few minutes (the voice downloads once, about 1 GB).
-  While Jarvis speaks, a glowing golden orb fills the chat (the text and message
-  box come back when he finishes). Click anywhere or press Esc to stop him.
+  a few minutes (the voice downloads once, about 1 GB). After that, to save memory,
+  the speaking voice loads the first time he speaks after each start, so that
+  first spoken reply takes about half a minute; VOICE_PRELOAD=on in
+  JARVIS-SETTINGS.txt loads it at start instead (about 2 GB more memory).
+  The voice is Jarvis-style: two British male voices blended, calm and measured,
+  with a subtle "AI" polish (VOICE_POLISH=off in JARVIS-SETTINGS.txt turns the
+  polish off; save, then "Restart Jarvis").
+  Too quiet or too loud? Set VOICE_VOLUME=louder (or loud, or normal for the old quiet
+  voice) in JARVIS-SETTINGS.txt, save, then "Restart Jarvis". The Windows volume still
+  matters too.
+  While he reads a reply aloud in the chat window, the chat stays on screen; a small
+  "Speaking - Stop (Esc)" button shows at the top: click it or press Esc to stop him.
+  (The glowing orb appears for the "Hey Jarvis" voice pop-up.)
 
-GMAIL + GOOGLE CALENDAR (optional, one time, about 5 minutes, read-only)
+GMAIL + GOOGLE CALENDAR (optional, one time, about 5 minutes; reads, saves drafts, never sends)
   1. App password: open https://myaccount.google.com/apppasswords and sign in.
      (If it isn't available, first turn on 2-Step Verification.)
      Type the name Jarvis, click Create, keep the 16-letter password on screen.
@@ -109,8 +205,11 @@ THE BRAIN (NVIDIA)
   Your free NVIDIA key is in:  {{ROOT}}\NVIDIA-API-KEY.txt
   To change it: open that file in Notepad, replace the key, press Ctrl+S,
   then double-click "Restart Jarvis". Get a key at https://build.nvidia.com
-  You can switch the AI model from the menu at the top-left of the chat.
-  Jarvis needs the internet for its brain.
+  You can switch the AI model by clicking its name at the top of the chat. The default,
+  "Nemotron 3.5 Bolt", answers in a few seconds; "Nemotron 3.5 Super" is slower but
+  there for hard questions.
+  Jarvis needs the internet for its brain. Short drops are retried by
+  themselves; if it's really down, he says he can't reach the internet.
 
 SETTINGS (city, etc.)
   {{ROOT}}\JARVIS-SETTINGS.txt  - change, save, then "Restart Jarvis".
@@ -118,9 +217,24 @@ SETTINGS (city, etc.)
 IF SOMETHING GOES WRONG
   Double-click "Restart Jarvis". If it can't start, a message says why.
   Logs: {{ROOT}}\logs
-  "Stop Jarvis" turns it off. "Uninstall Jarvis" removes it.
+  "Stop Jarvis" turns it off. To remove Jarvis: Settings > Apps > Installed apps > Jarvis >
+  Uninstall (or the "Uninstall Jarvis" shortcut).
+
+  Jarvis is an installed app:
+    - Start menu: press the Windows key and type "Jarvis". Right-click it there to
+      "Pin to Start" or "Pin to taskbar".
+    - His icon sits next to the clock (click the ^ arrow if it's hidden; drag it out to
+      keep it in view). Click it to open Jarvis. Right-click it for: Open Jarvis,
+      Command center, Restart Jarvis, Stop Jarvis, How to use Jarvis, Hide this icon.
+      Point at it to see if he is running or still starting. "Hide this icon" lasts
+      until Jarvis next starts; if the icon closes by itself it comes back within a minute.
+    - Settings > Apps > Installed apps lists "Jarvis". Its Uninstall button removes him
+      (it asks you to type YES first, and asks separately about your chats and memories).
+    - His logo: Jarvis's real glowing core inside blue HUD rings.
 
 PERSONALITY
+  Jarvis talks like a polite butler. Want to be called "sir" or by your name? Tell him
+  ("Remember to call me sir"), or add it to SOUL.md (below).
   Jarvis has a dry, light sense of humour. Say "be serious" in a chat to
   switch it off for that conversation. To change it for good, edit
   {{HOME}}\SOUL.md in Notepad, save, then "Restart Jarvis".

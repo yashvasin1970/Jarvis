@@ -9,7 +9,7 @@
 default = "nim"
 
 [intelligence]
-default_model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+default_model = "nvidia/nemotron-3.5-bolt-e4b"   # fast (2026-11-24); super-vl is in the model menu
 temperature = 0.5
 max_tokens = 4096
 
@@ -24,7 +24,7 @@ context_from_memory = true
 host = "127.0.0.1"
 port = {{PORT}}
 agent = "orchestrator"
-model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+model = "nvidia/nemotron-3.5-bolt-e4b"
 
 # --- Tools the assistant may use ---------------------------------------------
 # web_search, scheduled tasks, Desktop files (only the Desktop folder), opening apps /
@@ -32,7 +32,11 @@ model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 # editing, weather, briefing, read-only Gmail + Calendar, screen, clipboard, web pages
 # and YouTube. Deliberately NOT enabled: shell_exec (would reach the whole PC).
 [tools]
-enabled = "web_search,think,calculator,schedule_task,list_scheduled_tasks,pause_scheduled_task,resume_scheduled_task,cancel_scheduled_task,list_allowed_directories,list_directory,list_directory_with_sizes,search_files,get_file_info,read_text_file,read_multiple_files,write_file,edit_file,create_directory,move_file,open_app,list_apps,open_folder,open_file,open_website,open_settings,create_image,volume,media_control,brightness,take_screenshot,lock_pc,battery_status,set_reminder,set_timer,list_reminders,cancel_reminder,memory_manage,user_profile_manage,pdf_extract,edit_photo,restyle_photo,weather_forecast,morning_briefing,check_email,read_email,calendar_events,look_at_screen,read_webpage,youtube_transcript,read_clipboard,write_clipboard"
+# make_helper / run_helper / list_helpers / change_helper / delete_helper (2026-11-29): Jarvis makes
+#   his own helpers - small AI workers for a repetitive job, run on a timetable or when asked.
+#   Each gets only the tools it needs from a safe list (src/openjarvis/tools/jarvis_helpers.py);
+#   reports go to Desktop\JARVIS\Helper results. They also show on the Agents page.
+enabled = "web_search,calculator,schedule_task,list_scheduled_tasks,pause_scheduled_task,resume_scheduled_task,cancel_scheduled_task,list_allowed_directories,list_directory,list_directory_with_sizes,search_files,get_file_info,read_text_file,read_multiple_files,write_file,edit_file,create_directory,move_file,open_app,list_apps,open_folder,open_file,open_website,open_settings,create_image,volume,media_control,brightness,take_screenshot,lock_pc,battery_status,system_diagnostics,jarvis_self_check,set_reminder,set_timer,list_reminders,cancel_reminder,memory_manage,user_profile_manage,pdf_extract,edit_photo,restyle_photo,weather_forecast,morning_briefing,check_email,read_email,calendar_events,look_at_screen,read_webpage,youtube_transcript,read_clipboard,write_clipboard,look_at_image,read_document,screen_lens,look_through_camera,play_music,show_directions,show_on_screen,take_over_screen,save_email_draft,add_calendar_event,create_document,youtube_latest,run_code,make_helper,run_helper,list_helpers,change_helper,delete_helper"
 
 [tools.mcp]
 enabled = true
@@ -64,12 +68,16 @@ poll_interval = 60
 # --- Voice: listening (mic button) and speaking (spoken replies) --------------
 [speech]
 backend = "faster-whisper"
-model = "small"
+# With a graphics card: Whisper large-v3-turbo (much more accurate, ~1 GB of graphics memory
+# as int8_float16); without one: "small" (turbo would be too slow on the processor).
+model = "{{SPEECH_MODEL}}"
 device = "{{SPEECH_DEVICE}}"
 compute_type = "{{COMPUTE_TYPE}}"
 tts_backend = "kokoro"
-voice_id = "bm_george"      # British male. Others: af_heart, am_michael, bf_emma, ...
-voice_speed = 1.0
+# Jarvis-style voice: British male voices George and Lewis blended, a little calmer, with a
+# subtle "AI polish" (VOICE_POLISH in JARVIS-SETTINGS.txt). Single voices also work: bm_george, ...
+voice_id = "bm_george,bm_lewis"
+voice_speed = 0.93
 
 # --- Privacy: usage analytics are off. Settings in the web chat can turn them on.
 [analytics]

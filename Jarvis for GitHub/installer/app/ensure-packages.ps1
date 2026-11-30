@@ -118,6 +118,32 @@ foreach ($venv in 'src\.venv', 'image-tools\.venv', 'google-tools\.venv', 'voice
     }
 }
 
+# Smart App Control can also block the unsigned sqlite3.dll that comes with uv's Python (it did
+# on 2026-11-12: the server could not start). tools\signed-sqlite has python.org's signed copies
+# of sqlite3.dll and _sqlite3.pyd (Python 3.12, work with any 3.12.x); put them in if the
+# Python's own copies are not signed. The old files are kept as *.blocked-bak.
+$SignedSqlite = Join-Path $Root 'tools\signed-sqlite'
+$srcCfg = Join-Path $Src '.venv\pyvenv.cfg'
+if ((Test-Path (Join-Path $SignedSqlite 'sqlite3.dll')) -and (Test-Path $srcCfg)) {
+    $baseHome = ((Get-Content $srcCfg | Where-Object { $_ -match '^\s*home\s*=' } | Select-Object -First 1) -replace '^\s*home\s*=\s*', '').Trim()
+    $dllDir = Join-Path $baseHome 'DLLs'
+    if ((Test-Path (Join-Path $baseHome 'python312.dll')) -and (Test-Path $dllDir)) {
+        foreach ($f in 'sqlite3.dll', '_sqlite3.pyd') {
+            $mine = Join-Path $dllDir $f
+            if ((Test-Path $mine) -and (Get-AuthenticodeSignature $mine).Status -eq 'Valid') { continue }
+            try {
+                $bak = "$mine.blocked-bak"
+                if (Test-Path $mine) {
+                    if (Test-Path $bak) { Remove-Item $mine -Force -ErrorAction Stop }
+                    else { Rename-Item $mine -NewName "$f.blocked-bak" -ErrorAction Stop }
+                }
+                Copy-Item (Join-Path $SignedSqlite $f) $mine -Force -ErrorAction Stop
+                Write-Log "Put python.org's signed $f into $dllDir (Smart App Control)."
+            } catch { Write-Log "Could not put the signed $f into $dllDir : $_" }
+        }
+    }
+}
+
 $missing = Get-Missing
 if ($missing.Count -eq 0) { exit 0 }
 Write-Log "Missing after an update: $($missing -join ', ')"

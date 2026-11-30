@@ -2,7 +2,8 @@
 
 Tools: open_app, list_apps, open_folder, open_file, open_website, open_settings,
 and (added 2026-11-07) volume, media_control, brightness, take_screenshot,
-lock_pc, battery_status, set_reminder, set_timer, list_reminders, cancel_reminder.
+lock_pc, battery_status, set_reminder, set_timer, list_reminders, cancel_reminder,
+and (2026-11-25) system_diagnostics, a read-only PC check-up.
 
 Reminders live in OpenJarvis\\data\\reminders.json and are checked every second
 by a background thread here. When one is due: a Windows notification, plus the
@@ -369,6 +370,77 @@ def tool_media_control(action: str) -> str:
             "stop": "Stopped playback."}.get(a, "Pressed play/pause.")
 
 
+# ---- music and maps (2026-11-12, ideas from a Jarvis video the user shared) ----------------
+
+def _youtube_first(query: str) -> tuple[str, str] | None:
+    """(video id, title) of YouTube's first search result, or None."""
+    import urllib.parse
+    import urllib.request
+
+    req = urllib.request.Request(
+        "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query),
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like "
+                               "Gecko) Chrome/130 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        page = r.read(4_000_000).decode("utf-8", "replace")
+    m = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"',
+                  page, re.S)
+    if m:
+        try:
+            title = json.loads('"' + m.group(2) + '"')
+        except ValueError:
+            title = m.group(2)
+        return m.group(1), title
+    m = re.search(r'"videoId":"([\w-]{11})"', page)
+    return (m.group(1), "") if m else None
+
+
+def tool_play_music(query: str, app: str = "youtube") -> str:
+    import urllib.parse
+
+    q = (query or "").strip()
+    if not q:
+        return "Ask the user what to play."
+    if (app or "").lower().startswith("spot"):
+        os.startfile("spotify:search:" + urllib.parse.quote(q))
+        return (f"Opened Spotify's search for '{q}'. Tell the user to click the top result to play it: "
+                "Spotify doesn't let other programs start a song by itself.")
+    try:
+        hit = _youtube_first(q)
+    except Exception:  # noqa: BLE001
+        hit = None
+    if not hit:
+        os.startfile("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(q))
+        return f"Couldn't pick a video, so YouTube's search results for '{q}' are open in the browser."
+    vid, title = hit
+    os.startfile(f"https://www.youtube.com/watch?v={vid}")
+    return f"Now playing on YouTube in the browser: {title or q}. (To pause or skip later, use media_control.)"
+
+
+MAP_MODES = {"driving": "driving", "drive": "driving", "car": "driving", "walking": "walking", "walk": "walking",
+             "transit": "transit", "public transport": "transit", "public_transport": "transit", "bus": "transit",
+             "train": "transit", "metro": "transit", "bicycling": "bicycling", "bicycle": "bicycling",
+             "bike": "bicycling", "cycling": "bicycling"}
+
+
+def tool_show_directions(destination: str, origin: str = "", mode: str = "driving") -> str:
+    import urllib.parse
+
+    dest = (destination or "").strip()
+    if not dest:
+        return "Ask the user where they want to go."
+    m = MAP_MODES.get((mode or "driving").strip().lower(), "driving")
+    params = {"api": "1", "destination": dest, "travelmode": m}
+    if (origin or "").strip():
+        params["origin"] = origin.strip()
+    os.startfile("https://www.google.com/maps/dir/?" + urllib.parse.urlencode(params))
+    how = {"driving": "driving", "walking": "walking", "transit": "public transport", "bicycling": "cycling"}[m]
+    start = f"from {origin.strip()}" if (origin or "").strip() else "from the user's current location"
+    return (f"Opened Google Maps in the browser with the {how} route {start} to {dest}; it shows the "
+            "time and the options on screen. (You can't read the map; if the user asks how long it takes, "
+            "web_search can give an estimate.)")
+
+
 def _powershell(script: str, timeout: int = 30) -> str:
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
@@ -467,6 +539,533 @@ def tool_battery_status() -> str:
     return f"Battery is at {s.pct}%, {plug}{charging}{left}." + (" Battery saver is on." if s.saver else "")
 
 
+# ---- system diagnostics (added 2026-11-25, the user asked "make it do system diagnostics") ----
+# A read-only PC check-up: processor and memory use (and which apps use them), drive space and
+# drive health, battery wear, graphics card, Wi-Fi and internet, antivirus and firewall, Windows
+# Update, restart needed, and problems Windows logged in the last 7 days (blue screens, sudden
+# shutdowns, disk/hardware errors, driver resets, app crashes). Nothing is changed or deleted.
+# Needs no admin rights; one PowerShell run (CIM, event logs) plus a few direct Windows calls.
+# Only counts and names go out: no event messages, file names, network names or account details.
+
+DIAG_AREAS = ("cpu", "memory", "storage", "battery", "gpu", "network", "security", "windows")
+
+_DIAG_PS = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$want = '__AREAS__' -split ','
+$o = [ordered]@{}
+function Try-Set($k, [scriptblock]$b) {
+  try { $r = & $b; if ($null -eq $r) { $o[$k] = $null } else { $o[$k] = $r } }   # (no output -> real null, not {})
+  catch { $o[$k + '_error'] = "$($_.Exception.Message)" } }
+function Friendly($k, $p) {
+  switch ($k) { 'Jarvis' { return 'Jarvis' } 'svchost' { return 'Windows services' } 'MsMpEng' { return 'Microsoft Defender' }
+    'dwm' { return 'Windows desktop graphics' } 'Memory Compression' { return 'Windows memory compression' }
+    'System' { return 'Windows (system)' } 'audiodg' { return 'Windows audio' } }
+  $d = $null; try { $d = $p.Description } catch {}
+  if ($d) { return "$d".Trim() } else { return $k }
+}
+if ($want -contains 'pc') {
+  Try-Set 'pc' { $c = Get-CimInstance Win32_ComputerSystem; $s = Get-CimInstance Win32_OperatingSystem
+    @{ model = "$($c.Manufacturer) $($c.Model)".Trim(); os = "$($s.Caption)".Trim(); build = "$($s.BuildNumber)" } }
+}
+if ($want -contains 'cpu' -or $want -contains 'memory') {
+  # The check-up's own helpers (the other PowerShell runs, powercfg, nvidia-smi) start at the same
+  # moment as this one: they're left out of the "busiest" list.
+  $me = (Get-Process -Id $PID).StartTime.AddSeconds(-3)
+  $ours = 'powershell', 'conhost', 'powercfg', 'nvidia-smi'
+  $before = @{}
+  if ($want -contains 'cpu') { foreach ($p in Get-Process) { if ($p.CPU -ne $null) { $before[$p.Id] = $p.CPU } } }
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  if ($want -contains 'cpu') { Start-Sleep -Milliseconds 1000 }
+  $secs = [Math]::Max(0.2, $sw.Elapsed.TotalSeconds); $n = [Environment]::ProcessorCount
+  $cpuBy = @{}; $memBy = @{}; $one = @{}
+  foreach ($p in Get-Process) {
+    if ($p.Id -eq $PID -or $p.Id -eq 0) { continue }
+    $k = $p.ProcessName
+    if ($k -match '^pythonw?$' -and $p.Path -like '*\OpenJarvis\*') { $k = 'Jarvis' }
+    if ($ours -contains $k) { $new = $false; try { $new = $p.StartTime -gt $me } catch {}; if ($new) { continue } }
+    $memBy[$k] += $p.WorkingSet64
+    if ($p.CPU -ne $null -and $before.ContainsKey($p.Id)) { $cpuBy[$k] += ($p.CPU - $before[$p.Id]) }
+    if (-not $one.ContainsKey($k)) { $one[$k] = $p }
+  }
+  if ($want -contains 'cpu') {
+    Try-Set 'cpu' { $c = Get-CimInstance Win32_Processor | Select-Object -First 1
+      @{ name = "$($c.Name)".Trim(); cores = $c.NumberOfCores; threads = $c.NumberOfLogicalProcessors } }
+    $o.busy = @($cpuBy.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
+      ForEach-Object { @{ name = (Friendly $_.Key $one[$_.Key]); pct = [Math]::Round($_.Value / $secs / $n * 100, 1) } })
+  }
+  if ($want -contains 'memory') {
+    $o.mem = @($memBy.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
+      ForEach-Object { @{ name = (Friendly $_.Key $one[$_.Key]); mb = [Math]::Round($_.Value / 1MB) } })
+  }
+}
+if ($want -contains 'storage') {
+  Try-Set 'drives' { @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' |
+    ForEach-Object { @{ id = $_.DeviceID; size = [double]$_.Size; free = [double]$_.FreeSpace } }) }
+  Try-Set 'disks' { @(Get-CimInstance -Namespace root\Microsoft\Windows\Storage MSFT_PhysicalDisk |
+    ForEach-Object { @{ name = "$($_.FriendlyName)".Trim(); media = [int]$_.MediaType; health = [int]$_.HealthStatus; size = [double]$_.Size } }) }
+}
+if ($want -contains 'gpu') {
+  Try-Set 'gpus' { @(Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name)".Trim() }) }
+}
+if ($want -contains 'network') {
+  Try-Set 'wifi' {
+    $l = @(netsh wlan show interfaces)
+    $sig = $l | ForEach-Object { if ($_ -match ':\s*(\d+)\s*%\s*$') { [int]$Matches[1] } } | Select-Object -First 1
+    $rate = $l | ForEach-Object { if ($_ -match 'Receive rate.*:\s*([\d.]+)') { [double]$Matches[1] } } | Select-Object -First 1
+    if ($sig -ne $null) { @{ signal = $sig; rate = $rate } } else { $null }
+  }
+  Try-Set 'wired' { @(Get-CimInstance Win32_NetworkAdapter -Filter 'NetConnectionStatus=2 AND PhysicalAdapter=True' |
+    Where-Object { $_.Name -notmatch 'Wi-?Fi|Wireless|WLAN|802\.11|Tunnel|Virtual|VPN|TAP|Hyper-V|VMware|VirtualBox|Bluetooth|Loopback|Tailscale|WireGuard' } |
+    ForEach-Object { @{ name = "$($_.Name)".Trim(); speed = [double]$_.Speed } }) }
+}
+if ($want -contains 'security') {
+  Try-Set 'defender' { $m = Get-MpComputerStatus
+    @{ mode = "$($m.AMRunningMode)"; rtp = [bool]$m.RealTimeProtectionEnabled; age = [int]$m.AntivirusSignatureAge } }
+  Try-Set 'av' { @(Get-CimInstance -Namespace root\SecurityCenter2 AntiVirusProduct | ForEach-Object { "$($_.displayName)" }) }
+  Try-Set 'fwothers' { @(Get-CimInstance -Namespace root\SecurityCenter2 FirewallProduct | ForEach-Object { "$($_.displayName)" }) }
+  Try-Set 'firewall' { @('DomainProfile', 'StandardProfile', 'PublicProfile' | ForEach-Object {
+    [int](Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$_").EnableFirewall }) }
+}
+if ($want -contains 'windows') {
+  Try-Set 'restart' { (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+    (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') }
+  Try-Set 'update' { $h = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+    $n = $h.GetTotalHistoryCount()
+    $ok = @($h.QueryHistory(0, [Math]::Min(40, $n))) | Where-Object { $_.ResultCode -eq 2 } | Sort-Object Date -Descending | Select-Object -First 1
+    if ($ok) { [Math]::Round(((Get-Date).ToUniversalTime() - $ok.Date).TotalHours, 1) } else { $null } }
+  Try-Set 'events' {
+    $since = (Get-Date).AddDays(-7)
+    $sys = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2, 3; StartTime = $since } -MaxEvents 4000 -ErrorAction SilentlyContinue)
+    $app = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Application Hang'; StartTime = $since } -MaxEvents 400 -ErrorAction SilentlyContinue)
+    $count = { param($test) @($sys | Where-Object $test).Count }
+    @{
+      bsod = & $count { $_.Id -eq 1001 -and $_.ProviderName -match 'WER-SystemErrorReporting|BugCheck' }
+      power = & $count { $_.Id -eq 41 -and $_.ProviderName -eq 'Microsoft-Windows-Kernel-Power' }
+      hardware = & $count { $_.ProviderName -eq 'Microsoft-Windows-WHEA-Logger' -and $_.Level -le 2 }
+      disk = & $count { $_.ProviderName -in 'disk', 'Ntfs', 'stornvme', 'storahci' }
+      display = & $count { $_.ProviderName -in 'Display', 'nvlddmkm', 'amdkmdag', 'igfx' }
+      updatefail = & $count { $_.Id -eq 20 -and $_.ProviderName -eq 'Microsoft-Windows-WindowsUpdateClient' }
+      crashes = @($app | Where-Object { $_.Id -eq 1000 } | Group-Object { "$($_.Properties[0].Value)" } | Sort-Object Count -Descending |
+        ForEach-Object { @{ app = $_.Name; n = $_.Count } })
+      hangs = @($app | Where-Object { $_.Id -eq 1002 } | Group-Object { "$($_.Properties[0].Value)" } | Sort-Object Count -Descending |
+        ForEach-Object { @{ app = $_.Name; n = $_.Count } })
+    }
+  }
+  Try-Set 'startup' { @(Get-CimInstance Win32_StartupCommand).Count }
+}
+$o | ConvertTo-Json -Depth 6 -Compress
+"""
+
+
+def _as_list(v) -> list:
+    """PowerShell's JSON gives one item without the list around it, and nothing as {} or null."""
+    return [x for x in (v if isinstance(v, list) else [v]) if x not in (None, {}, "")]
+
+
+def _n(n: int, word: str) -> str:
+    """once / 3 times, 1 app crash / 4 app crashes (spoken aloud, so no "time(s)")."""
+    if word == "time" and n in (1, 2):
+        return "once" if n == 1 else "twice"
+    return f"{n} {word}" if n == 1 else f"{n} {word}es" if word.endswith(("sh", "ch", "s")) else f"{n} {word}s"
+
+
+def _gb(n: float) -> str:
+    g = n / 1024 ** 3
+    return f"{g:.1f} GB" if g < 10 else f"{g:.0f} GB"
+
+
+def _cpu_busy(seconds: float = 1.0) -> float | None:
+    """Whole-PC processor use (%) over `seconds`, from GetSystemTimes."""
+    def snap():
+        i, k, u = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(i), ctypes.byref(k), ctypes.byref(u)):
+            return None
+        return [(t.dwHighDateTime << 32) | t.dwLowDateTime for t in (i, k, u)]
+
+    a = snap()
+    time.sleep(seconds)
+    b = snap()
+    if not a or not b:
+        return None
+    idle, total = b[0] - a[0], (b[1] - a[1]) + (b[2] - a[2])     # kernel time includes idle
+    return max(0.0, min(100.0, 100.0 * (total - idle) / total)) if total > 0 else None
+
+
+def _memory() -> tuple[float, float, int]:
+    class MS(ctypes.Structure):
+        _fields_ = [("len", wintypes.DWORD), ("load", wintypes.DWORD)] + \
+                   [(f, ctypes.c_ulonglong) for f in ("tot", "av", "tpf", "apf", "tv", "avv", "aev")]
+
+    m = MS()
+    m.len = ctypes.sizeof(MS)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return float(m.tot), float(m.av), int(m.load)
+
+
+def _uptime_hours() -> float:
+    f = ctypes.windll.kernel32.GetTickCount64
+    f.restype = ctypes.c_ulonglong
+    return f() / 3_600_000
+
+
+def _nvidia() -> list[dict]:
+    smi = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+    if not smi.exists():
+        return []
+    r = subprocess.run([str(smi), "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total",
+                        "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
+                       creationflags=NO_WINDOW)
+    out = []
+    for line in (r.stdout or "").splitlines():
+        p = [x.strip() for x in line.split(",")]
+        if len(p) == 5:
+            num = lambda s: float(s) if re.fullmatch(r"[\d.]+", s) else None   # "[N/A]" on some cards
+            out.append({"name": p[0], "temp": num(p[1]), "busy": num(p[2]), "used": num(p[3]), "total": num(p[4])})
+    return out
+
+
+def _battery_wear() -> dict | None:
+    """Design vs. today's full-charge capacity and charge cycles, from powercfg's battery report."""
+    import xml.etree.ElementTree as ET
+
+    out = Path(os.environ.get("TEMP", str(Path.home()))) / f"jarvis-battery-{os.getpid()}.xml"
+    try:
+        subprocess.run(["powercfg", "/batteryreport", "/xml", "/output", str(out)], capture_output=True,
+                       timeout=25, creationflags=NO_WINDOW)
+        root = ET.parse(out).getroot()
+    except Exception:  # noqa: BLE001 - no battery, or no report
+        return None
+    finally:
+        try:
+            out.unlink()
+        except OSError:
+            pass
+    for el in root.iter():
+        if el.tag.split("}")[-1] == "Battery":
+            v = {c.tag.split("}")[-1]: (c.text or "").strip() for c in el}
+            try:
+                design, full = float(v.get("DesignCapacity", 0)), float(v.get("FullChargeCapacity", 0))
+            except ValueError:
+                continue
+            if design > 0 and full > 0:
+                cycles = v.get("CycleCount", "")
+                return {"design": design, "full": full, "cycles": int(cycles) if cycles.isdigit() else None}
+    return None
+
+
+def _internet() -> dict:
+    import socket
+
+    times = []
+    for host in ("1.1.1.1", "8.8.8.8", "1.1.1.1"):
+        t = time.perf_counter()
+        try:
+            with socket.create_connection((host, 443), timeout=3):
+                times.append((time.perf_counter() - t) * 1000)
+        except OSError:
+            pass
+    dns = True
+    try:
+        socket.getaddrinfo("www.google.com", 443)
+    except OSError:
+        dns = False
+    return {"ms": sorted(times)[len(times) // 2] if times else None, "dns": dns}
+
+
+def _clean_cpu(name: str) -> str:
+    name = re.sub(r"\((R|TM|tm|r)\)|\bCPU\b|@.*$", "", name)
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def _ago(hours: float) -> str:
+    if hours < 20:
+        return "today"
+    days = round(hours / 24)
+    return "yesterday" if days <= 1 else f"{days} days ago"
+
+
+def tool_system_diagnostics(area: str = "all") -> str:
+    started = time.time()
+    req = {a for a in re.split(r"[\s,]+", (area or "all").lower()) if a}
+    alias = {"processor": "cpu", "ram": "memory", "disk": "storage", "disks": "storage", "drive": "storage",
+             "drives": "storage", "space": "storage", "graphics": "gpu", "internet": "network", "wifi": "network",
+             "antivirus": "security", "virus": "security", "firewall": "security", "updates": "windows",
+             "update": "windows", "crashes": "windows", "errors": "windows", "temperature": "gpu", "power": "battery"}
+    want = {alias.get(a, a) for a in req} & set(DIAG_AREAS) or set(DIAG_AREAS)
+
+    # Whole-PC processor use first, while nothing of the check-up itself is running yet.
+    cpu_now = _cpu_busy(1.0) if "cpu" in want else None
+    side: dict = {}
+    jobs = {"gpu": ("nvidia", _nvidia), "battery": ("wear", _battery_wear), "network": ("net", _internet)}
+    threads = []
+    for key, (name, fn) in jobs.items():
+        if key in want:
+            def run(name=name, fn=fn):
+                try:
+                    side[name] = fn()
+                except Exception:  # noqa: BLE001 - one reading failing never stops the check-up
+                    side[name] = None
+            th = threading.Thread(target=run, daemon=True)
+            th.start()
+            threads.append(th)
+    # Three PowerShell runs side by side (about 4 s instead of 8 one after the other).
+    groups = [g & want for g in ({"cpu", "memory"}, {"security", "storage", "gpu"}, {"windows", "network"})]
+    groups[2] |= {"pc"}
+    procs = []
+    for g in groups:
+        if g:
+            enc = base64.b64encode(_DIAG_PS.replace("__AREAS__", ",".join(sorted(g))).encode("utf-16-le")).decode()
+            procs.append(subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                          creationflags=NO_WINDOW))
+    ps: dict = {}
+    for pr in procs:
+        try:
+            raw = pr.communicate(timeout=75)[0].decode("utf-8", "replace").strip()
+            ps.update(json.loads(raw[raw.find("{"):]) if "{" in raw else {})
+        except Exception:  # noqa: BLE001 - a part that fails is reported as unavailable
+            pr.kill()
+    for th in threads:
+        th.join(timeout=30)
+
+    fix, note, info = [], [], []           # needs attention / worth knowing / details
+
+    pc = ps.get("pc") or {}
+    head = "PC check-up"
+    if pc.get("model"):
+        head += f" of the {pc['model']}"
+    if pc.get("os"):
+        head += f" ({pc['os'].replace('Microsoft ', '')}, build {pc.get('build', '?')})"
+
+    if "cpu" in want:
+        c = ps.get("cpu") or {}
+        busy = [b for b in _as_list(ps.get("busy")) if b.get("pct", 0) >= 1]
+        top = ", ".join(f"{b['name']} {b['pct']:.0f}%" for b in busy[:4])
+        line = "Processor: " + (_clean_cpu(c["name"]) if c.get("name") else "unknown")
+        if c.get("cores"):
+            line += f", {c['cores']} cores / {c.get('threads', '?')} threads"
+        if cpu_now is not None:
+            line += f"; {cpu_now:.0f}% in use right now"
+        info.append(line + (f". Busiest: {top}." if top else "."))
+        if cpu_now is not None and cpu_now >= 85:
+            fix.append(f"The processor is very busy ({cpu_now:.0f}%)" + (f", mostly {busy[0]['name']}" if busy else "")
+                       + ". Closing that app (or Task Manager > End task) will speed the PC up.")
+        elif busy and busy[0]["pct"] >= 40:
+            note.append(f"{busy[0]['name']} is using {busy[0]['pct']:.0f}% of the processor on its own.")
+
+    if "memory" in want:
+        tot, av, load = _memory()
+        mem = [m for m in _as_list(ps.get("mem")) if m.get("mb")]
+        top = ", ".join(f"{m['name']} {_gb(m['mb'] * 1024 ** 2)}" for m in mem[:4])
+        info.append(f"Memory: {_gb(tot - av)} of {_gb(tot)} in use ({load}%)" + (f". Biggest: {top}." if top else "."))
+        if load >= 90:
+            fix.append(f"Memory is almost full ({load}%), which makes the PC slow" +
+                       (f"; {mem[0]['name']} uses the most" if mem else "") + ". Close apps you aren't using, or restart.")
+        elif load >= 80:
+            note.append(f"Memory is fairly full ({load}%).")
+
+    if "storage" in want:
+        parts = []
+        for d in _as_list(ps.get("drives")):
+            size, free = d.get("size") or 0, d.get("free") or 0
+            if size <= 0:
+                continue
+            pct = 100 * free / size
+            parts.append(f"{d.get('id')} {_gb(free)} free of {_gb(size)} ({pct:.0f}% free)")
+            if size > 30 * 1024 ** 3 and (pct < 10 or free < 10 * 1024 ** 3):
+                fix.append(f"Drive {d.get('id')} is nearly full: only {_gb(free)} left. Clear space with Settings > "
+                           "Storage (Storage Sense / Cleanup recommendations).")
+            elif pct < 20:
+                note.append(f"Drive {d.get('id')} is getting full ({_gb(free)} free).")
+        health_word = {0: "healthy", 1: "showing warnings", 2: "UNHEALTHY", 5: "health unknown"}
+        media_word = {3: "hard drive", 4: "SSD", 5: "SCM drive"}
+        for k in _as_list(ps.get("disks")):
+            h = k.get("health")
+            parts.append(f"{k.get('name', 'drive')} ({media_word.get(k.get('media'), 'drive')}, "
+                         f"{_gb(k.get('size') or 0)}): {health_word.get(h, 'health unknown')}")
+            if h in (1, 2):
+                fix.append(f"The drive {k.get('name', '')} reports it is {health_word[h]}. Back up your important "
+                           "files now and have the drive checked.")
+        info.append("Storage: " + ("; ".join(parts) if parts else "couldn't be read") + ".")
+
+    if "battery" in want:
+        b = tool_battery_status()
+        w = side.get("wear")
+        if w:
+            hp = 100 * w["full"] / w["design"]
+            b += (f" Battery health {min(hp, 100):.0f}% (holds {w['full'] / 1000:.1f} of the original "
+                  f"{w['design'] / 1000:.1f} Wh)" + (f", {w['cycles']} charge cycles" if w.get("cycles") else "") + ".")
+            if hp < 60:
+                fix.append(f"The battery has worn down to {hp:.0f}% of its original capacity; it may be time to "
+                           "replace it.")
+            elif hp < 80:
+                note.append(f"The battery has worn to {hp:.0f}% of its original capacity, so it runs out sooner.")
+        info.append("Battery: " + b)
+        if "on battery" in b:
+            m = re.search(r"at (\d+)%", b)
+            if m and int(m.group(1)) <= 15:
+                fix.append("The battery is very low: plug the charger in.")
+
+    if "gpu" in want:
+        nv = side.get("nvidia") or []
+        parts = []
+        for g in nv:
+            s = g["name"]
+            bits = []
+            if g.get("temp") is not None:
+                bits.append(f"{g['temp']:.0f}°C")
+            if g.get("busy") is not None:
+                bits.append(f"{g['busy']:.0f}% busy")
+            if g.get("used") is not None and g.get("total"):
+                bits.append(f"{g['used'] / 1024:.1f} of {g['total'] / 1024:.1f} GB video memory used")
+            parts.append(s + (" (" + ", ".join(bits) + ")" if bits else ""))
+            if (g.get("temp") or 0) >= 87:
+                fix.append(f"The graphics card is hot ({g['temp']:.0f}°C). Keep the air vents clear and the "
+                           "laptop on a hard, flat surface.")
+        for name in _as_list(ps.get("gpus")):
+            name = _clean_cpu(str(name))
+            if name and not any(name.lower() in p.lower() or p.lower().startswith(name.lower()) for p in parts):
+                parts.append(name)
+        info.append("Graphics: " + ("; ".join(parts) if parts else "couldn't be read") + ".")
+
+    if "network" in want:
+        wifi, wired, net = ps.get("wifi"), _as_list(ps.get("wired")), side.get("net") or {}
+        parts = []
+        if wifi:
+            parts.append(f"Wi-Fi signal {wifi.get('signal')}%" + (f", link {wifi['rate']:.0f} Mbps" if wifi.get("rate") else ""))
+            if (wifi.get("signal") or 100) < 40:
+                fix.append(f"The Wi-Fi signal is weak ({wifi.get('signal')}%). Move closer to the router.")
+        for w in wired:
+            parts.append(f"cable ({w.get('name')}, {(w.get('speed') or 0) / 1e6:.0f} Mbps)")
+        ms = net.get("ms")
+        if ms is None:
+            parts.append("internet NOT reachable")
+            fix.append("The internet can't be reached" + (" (Wi-Fi is connected, so the problem is the router or "
+                       "the internet line)" if wifi or wired else " and no network is connected") + ".")
+        else:
+            parts.append(f"internet working, {ms:.0f} ms delay")
+            if ms > 200:
+                note.append(f"The internet is slow to respond ({ms:.0f} ms).")
+            if not net.get("dns", True):
+                fix.append("Websites' names can't be looked up (DNS); restarting the router usually fixes it.")
+        if not wifi and not wired:
+            parts.insert(0, "no Wi-Fi or cable connection found")
+        info.append("Network: " + "; ".join(parts) + ".")
+
+    if "security" in want:
+        parts = []
+        dfd, avs = ps.get("defender"), [a for a in _as_list(ps.get("av")) if a]
+        others = [a for a in avs if "defender" not in a.lower()]
+        if dfd and str(dfd.get("mode", "")).lower().startswith("normal"):
+            age = dfd.get("age") or 0
+            parts.append("Microsoft Defender real-time protection " + ("ON" if dfd.get("rtp") else "OFF") +
+                         ", virus definitions " + ("up to date" if age <= 1 else f"{age} days old"))
+            if not dfd.get("rtp"):
+                fix.append("Microsoft Defender's real-time protection is OFF. Turn it on in Windows Security > "
+                           "Virus & threat protection.")
+            elif (dfd.get("age") or 0) > 7:
+                note.append(f"Defender's virus definitions are {dfd['age']} days old; Windows Update will refresh them.")
+        elif others:
+            parts.append(f"antivirus: {', '.join(others)} (Defender is standing by)")
+        elif not avs:
+            fix.append("No antivirus was found running.")
+        if others and parts and "Defender real-time" in parts[0]:
+            parts.append(f"also installed: {', '.join(others)}")
+        fw = _as_list(ps.get("firewall"))
+        if len(fw) == 3:
+            off = [n for n, v in zip(("work", "private (home)", "public"), fw) if not v]
+            fwo = [f for f in _as_list(ps.get("fwothers")) if f]
+            if not off:
+                parts.append("Windows Firewall on")
+            elif fwo:
+                parts.append(f"firewall: {', '.join(fwo)}")
+            else:
+                parts.append("Windows Firewall OFF for " + ", ".join(off) + " networks")
+                fix.append("Windows Firewall is off for " + ", ".join(off) + " networks. Turn it on in Windows "
+                           "Security > Firewall & network protection.")
+        info.append("Security: " + ("; ".join(parts) if parts else "couldn't be read") + ".")
+
+    if "windows" in want:
+        up = _uptime_hours()
+        parts = [f"on for {int(up // 24)} days {int(up % 24)} h since the last restart" if up >= 24
+                 else f"on for {up:.0f} h since the last restart"]
+        if up > 24 * 7:
+            note.append(f"The PC hasn't been restarted for {int(up // 24)} days; a restart clears slowdowns and "
+                        "finishes updates.")
+        if ps.get("restart"):
+            parts.append("a restart is waiting to finish updates")
+            note.append("Windows is waiting for a restart to finish installing updates.")
+        u = ps.get("update")
+        if isinstance(u, (int, float)):
+            parts.append(f"last update installed {_ago(u)}")
+            if u > 24 * 35:
+                note.append(f"No Windows update has installed for {round(u / 24)} days; check Settings > Windows Update.")
+        ev = ps.get("events") or {}
+        probs = []
+        if ev.get("bsod"):
+            probs.append(_n(ev["bsod"], "blue-screen crash"))
+            fix.append(f"Windows crashed with a blue screen {_n(ev['bsod'], 'time')} this week. Updating Windows and "
+                       "the drivers (graphics, chipset) usually fixes this; if it keeps happening, it may be hardware.")
+        if ev.get("power"):
+            probs.append(_n(ev["power"], "sudden shutdown"))
+            (fix if ev["power"] >= 3 else note).append(
+                f"The PC switched off without shutting down properly {_n(ev['power'], 'time')} this week (power "
+                "loss, the battery running flat, holding the power button, or a freeze).")
+        if ev.get("hardware"):
+            probs.append(_n(ev["hardware"], "hardware error"))
+            fix.append(f"Windows logged {_n(ev['hardware'], 'hardware error')} this week. Keep the PC cool and "
+                       "updated; repeated errors may mean a failing part.")
+        if ev.get("disk"):
+            probs.append(_n(ev["disk"], "drive warning"))
+            fix.append(f"The drive reported {_n(ev['disk'], 'error or warning') if ev['disk'] == 1 else str(ev['disk']) + ' errors or warnings'} "
+                       "this week. Back up your important files.")
+        if ev.get("display"):
+            probs.append(_n(ev["display"], "graphics-driver reset"))
+            (fix if ev["display"] >= 3 else note).append(
+                f"The graphics driver stopped and recovered {_n(ev['display'], 'time')} this week; updating it "
+                "(NVIDIA app or Windows Update) usually helps.")
+        if ev.get("updatefail"):
+            probs.append(_n(ev["updatefail"], "failed update install"))
+            note.append(f"Windows Update failed to install something {_n(ev['updatefail'], 'time')} this week; it "
+                        "retries by itself, or open Settings > Windows Update and press Retry.")
+        crashes, hangs = _as_list(ev.get("crashes")), _as_list(ev.get("hangs"))
+        nice = lambda a: re.sub(r"\.exe$", "", str(a.get("app", "an app")), flags=re.I)
+        if crashes:
+            probs.append(_n(sum(a.get("n", 0) for a in crashes), "app crash") + ": " +
+                         ", ".join(f"{nice(a)} x{a.get('n')}" for a in crashes[:3]))
+            if crashes[0].get("n", 0) >= 3:
+                note.append(f"{nice(crashes[0])} crashed {crashes[0]['n']} times this week; updating or reinstalling "
+                            "it usually helps.")
+        if hangs:
+            probs.append(_n(sum(a.get("n", 0) for a in hangs), "app freeze") + ": " +
+                         ", ".join(f"{nice(a)} x{a.get('n')}" for a in hangs[:3]))
+        if "events" in ps:
+            parts.append("last 7 days: " + ("; ".join(probs) if probs else "no crashes or hardware problems logged"))
+        if ps.get("startup") is not None:
+            parts.append(f"{ps['startup']} apps start with Windows")
+            if ps["startup"] > 15:
+                note.append(f"{ps['startup']} apps start with Windows, which slows start-up; turn some off in "
+                            "Settings > Apps > Startup.")
+        info.append("Windows: " + "; ".join(parts) + ".")
+
+    out = [f"{head}, done in {time.time() - started:.0f} s (read-only, nothing was changed)."]
+    if fix:
+        out.append("NEEDS ATTENTION:\n" + "\n".join(f"- {x}" for x in fix))
+    else:
+        out.append("NEEDS ATTENTION: nothing - no serious problems found.")
+    if note:
+        out.append("WORTH KNOWING:\n" + "\n".join(f"- {x}" for x in note))
+    out.append("DETAILS:\n" + "\n".join(f"- {x}" for x in info))
+    failed = [k[:-6] for k in ps if k.endswith("_error")]
+    if failed or not ps:
+        out.append("(Some readings weren't available: " + (", ".join(failed) if ps else "the Windows check") + ".)")
+    out.append("Tell the user the verdict first, then only what matters. You can offer to open a Settings page "
+               "(open_settings: storage, updates, apps, battery, wifi) or Task Manager (open_app), or to save this "
+               "report as a Word document. Never close apps, delete files or change settings yourself.")
+    return "\n".join(out)
+
+
 # ---- clipboard (added 2026-11-07) -----------------------------------------------------------
 # Through PowerShell's clipboard cmdlets (STA, UTF-8 both ways, text passed on stdin so
 # any language and any length up to the cap works).
@@ -514,19 +1113,60 @@ def _get_json(url: str, timeout: int = 20) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
-def tool_get_weather(city: str = "", days: int = 1) -> str:
+# Speed-ups (2026-11-09): where a city is never changes, so its map position is remembered
+# (data\geocode-cache.json), and a forecast is reused for 10 minutes. Each saves a ~0.7 s
+# trip to the weather service.
+GEO_CACHE_FILE = ROOT / "data" / "geocode-cache.json"
+_geo_lock = threading.Lock()
+_wx_cache: dict = {}
+
+
+def _geocode(city: str) -> dict | None:
     import urllib.parse
 
+    key = city.strip().lower()
+    with _geo_lock:
+        try:
+            cache = json.loads(GEO_CACHE_FILE.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - missing or damaged: start empty
+            cache = {}
+        if key in cache:
+            return cache[key]
+    geo = _get_json("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name="
+                    + urllib.parse.quote(city))
+    if not geo.get("results"):
+        return None
+    r = geo["results"][0]
+    g = {k: r.get(k) for k in ("name", "admin1", "country", "latitude", "longitude")}
+    with _geo_lock:
+        try:
+            cache = json.loads(GEO_CACHE_FILE.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            cache = {}
+        cache[key] = g
+        try:
+            GEO_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            GEO_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    return g
+
+
+def tool_get_weather(city: str = "", days: int = 1) -> str:
     city = (city or HOME_CITY).strip()
     if not city:
         return ("No home city is set. Ask the user which city they mean (they can also save it as "
                 "CITY=... in JARVIS-SETTINGS.txt in the Jarvis folder, then restart Jarvis).")
-    geo = _get_json("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name="
-                    + urllib.parse.quote(city))
-    if not geo.get("results"):
+    g = _geocode(city)
+    if not g:
         return f"Couldn't find a place called '{city}'."
-    g = geo["results"][0]
-    days = max(1, min(7, int(days or 1)))
+    # 2026-11-28: always at least today and tomorrow - "will it rain tomorrow?" used to fetch
+    # today only, then fetch again (about 5 s slower).
+    days = max(2, min(7, int(days or 2)))
+    key = (round(g["latitude"], 3), round(g["longitude"], 3), days)
+    hit = _wx_cache.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
     w = _get_json(
         "https://api.open-meteo.com/v1/forecast?timezone=auto"
         f"&latitude={g['latitude']}&longitude={g['longitude']}&forecast_days={days}"
@@ -543,19 +1183,67 @@ def tool_get_weather(city: str = "", days: int = 1) -> str:
         lines.append(f"{day}: {WMO.get(d['weather_code'][i], 'unknown')}, {d['temperature_2m_min'][i]:.0f}-"
                      f"{d['temperature_2m_max'][i]:.0f}°C, chance of rain {d['precipitation_probability_max'][i]}%, "
                      f"UV {d['uv_index_max'][i]:.0f}, sunrise {d['sunrise'][i][-5:]}, sunset {d['sunset'][i][-5:]}.")
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    _wx_cache[key] = (time.time(), text)
+    return text
+
+
+def _region() -> str:
+    """Two-letter country of this PC's Windows region settings (e.g. IN), for local news."""
+    try:
+        buf = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
+            cc = buf.value.split("-")[-1].upper()
+            if len(cc) == 2 and cc.isalpha():
+                return cc
+    except Exception:  # noqa: BLE001
+        pass
+    return "US"
+
+
+def _top_news(n: int = 6) -> list[str]:
+    """Today's top headlines (Google News, this PC's country), about half a second."""
+    import urllib.request
+    import xml.etree.ElementTree as ET
+
+    cc = _region()
+    url = f"https://news.google.com/rss?hl=en-{cc}&gl={cc}&ceid={cc}:en"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 Jarvis-home-assistant"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        root = ET.fromstring(r.read())
+    out = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        if title:
+            out.append(title)
+        if len(out) >= n:
+            break
+    return out
 
 
 def tool_morning_briefing() -> str:
+    from concurrent.futures import ThreadPoolExecutor
+
     now = datetime.now()
     parts = [f"Date: {now:%A %d %B %Y}, time now {now:%I:%M %p}."]
-    try:
-        if HOME_CITY:
-            parts.append(tool_get_weather(HOME_CITY, 1))
-        else:
-            parts.append("(No home city is set, so no weather. Ask the user for their city if they want it.)")
-    except Exception as exc:  # noqa: BLE001
-        parts.append(f"(Weather unavailable: {exc.__class__.__name__})")
+    # weather and news at the same time (2026-11-09: the news used to be a separate web search)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        wx = pool.submit(tool_get_weather, HOME_CITY, 1) if HOME_CITY else None
+        news = pool.submit(_top_news)
+        try:
+            if wx is not None:
+                parts.append(wx.result())
+            else:
+                parts.append("(No home city is set, so no weather. Ask the user for their city if they want it.)")
+        except Exception as exc:  # noqa: BLE001
+            parts.append(f"(Weather unavailable: {exc.__class__.__name__})")
+        try:
+            headlines = news.result()
+        except Exception as exc:  # noqa: BLE001
+            headlines = []
+            parts.append(f"(Top news unavailable: {exc.__class__.__name__}; web_search for it if needed.)")
+        if headlines:
+            parts.append("Top news headlines now: " + " | ".join(headlines))
     end = datetime(now.year, now.month, now.day) + timedelta(days=1)
     with _rem_lock:
         today = [r for r in _load_reminders() if r["due"] < end.timestamp()]
@@ -563,10 +1251,10 @@ def tool_morning_briefing() -> str:
         "; ".join(f"{_when(r['due'])}: {r['text']}" for r in sorted(today, key=lambda r: r["due"]))
         if today else "none."))
     parts.append(
-        "TO FINISH THE BRIEFING: if a calendar_events tool is available, call it for today; if a "
-        "check_email tool is available, check unread email from the last day and mention only "
-        "important-looking ones (sender + subject). Then web_search for today's top news (India and "
-        "world) and pick 3 headlines. Present it all as one short, friendly spoken-style briefing: "
+        "TO FINISH THE BRIEFING: use today's calendar (calendar_events) and unread email from the last "
+        "day (check_email) if those tools are available - call them now if you haven't already - and "
+        "mention only important-looking emails (sender + subject). Pick the 3 most important headlines "
+        "above (no web search needed). Present it all as one short, friendly spoken-style briefing: "
         "greeting, weather (with an umbrella/sunscreen tip if useful), calendar, reminders, email, "
         "news. No lists of links.")
     return "\n".join(parts)
@@ -816,6 +1504,163 @@ def _reminder_loop() -> None:
         time.sleep(1)
 
 
+
+# ---- Self-check and self-heal (2026-11-28, "can u add self heal to fix himself") --------------
+# "Jarvis, check yourself" looks at Jarvis's own parts; "fix yourself" also repairs what it can;
+# "restart yourself" asks start-jarvis.ps1 (which watches Jarvis all the time) for a clean restart.
+import shutil  # noqa: E402
+import urllib.request  # noqa: E402
+
+LOGS = ROOT / "logs"
+_HELPERS = (("PC tools", "pc_tools_server.py"), ("picture, screen and document tools", "image_tools_server.py"),
+            ("Gmail and calendar tools", "google_tools_server.py"), ("Desktop file tools", "server-filesystem"))
+
+
+def _jarvis_url() -> str:
+    return f"http://127.0.0.1:{_setting('PORT', '8000') or '8000'}"
+
+
+def _local_json(path: str, timeout: float = 8) -> dict | None:
+    try:
+        with urllib.request.urlopen(_jarvis_url() + path, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 - not answering
+        return None
+
+
+def _jarvis_processes() -> list[str]:
+    out = _powershell("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'OpenJarvis' } | "
+                      "ForEach-Object { $_.CommandLine }", timeout=25)
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def _start_voice_bar() -> bool:
+    exe = ROOT / "voice-popup" / ".venv" / "Scripts" / "pythonw.exe"
+    script = ROOT / "voice-popup" / "jarvis_voice.py"
+    if not exe.exists():
+        return False
+    # Started through WMI so it isn't part of the server's process tree (a server restart would
+    # otherwise take it down too).
+    cmd = f'"{exe}" -I "{script}"'.replace("'", "''")
+    out = _powershell(f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+                      f"@{{ CommandLine = '{cmd}'; CurrentDirectory = '{str(script.parent)}' }}; $r.ReturnValue")
+    return out.strip().endswith("0")
+
+
+def _recent_lines(path: Path, hours: float, marker: str = "") -> list[str]:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    cutoff = datetime.now().timestamp() - hours * 3600
+    found = []
+    for line in lines:
+        if marker and marker not in line:
+            continue
+        m = re.search(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", line)
+        if m and datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp() >= cutoff:
+            found.append(line.strip(" ="))
+    return found
+
+
+def tool_jarvis_self_check(action: str = "check") -> str:
+    action = (action or "check").strip().lower()
+    if action in ("reboot", "reset", "restart"):
+        LOGS.mkdir(exist_ok=True)
+        (LOGS / "restart-request.txt").write_text(
+            f"{datetime.now():%Y-%m-%d %H:%M:%S}  restart asked for in chat or by voice\n", encoding="utf-8")
+        return ("Restart booked: in about half a minute Jarvis restarts himself (start-jarvis.ps1 does it once "
+                "this answer has been given) and is back about a minute or two later. Tell the user that, briefly.")
+    fix = action in ("fix", "heal", "repair")
+    problems: list[str] = []
+    fixed: list[str] = []
+    notes: list[str] = []
+
+    procs = _jarvis_processes()
+    for label, needle in _HELPERS:
+        if not any(needle in c for c in procs):
+            problems.append(f"The {label} helper isn't running; it starts again by itself the next time one of "
+                            "its tools is used.")
+    if not any("jarvis_voice.py" in c for c in procs):
+        if _setting("VOICE_POPUP", "on").lower() in ("off", "no", "0"):
+            notes.append("The voice bar is switched off in JARVIS-SETTINGS.txt.")
+        elif fix and _start_voice_bar():
+            fixed.append("The voice bar had stopped; started it again.")
+        else:
+            problems.append("The voice bar ('Hey Jarvis') isn't running." + ("" if fix else " 'Fix yourself' starts it."))
+    if not any("start-jarvis.ps1" in c for c in procs):
+        notes.append("Jarvis's watchdog (the start script) isn't running, so he won't restart himself if he gets "
+                     "stuck. Signing out and in, or the 'Restart Jarvis' shortcut, brings it back.")
+
+    speech = _local_json("/v1/speech/health")
+    if speech is not None and not speech.get("available"):
+        problems.append("Listening (speech recognition) isn't available"
+                        + (f": {str(speech.get('reason'))[:120]}" if speech.get("reason") else "") + ".")
+        if fix:
+            (LOGS / "restart-request.txt").write_text(
+                f"{datetime.now():%Y-%m-%d %H:%M:%S}  self-check: listening not available\n", encoding="utf-8")
+            fixed.append("Booked a restart to bring listening back (in about half a minute).")
+
+    net = _internet()
+    if net["ms"] is None:
+        problems.append("No internet connection: Jarvis's brain (NVIDIA) and web tools need it.")
+    elif not net["dns"]:
+        problems.append("The internet answers but website names don't resolve (DNS problem).")
+
+    key = ROOT / "NVIDIA-API-KEY.txt"
+    try:
+        if len(key.read_text(encoding="utf-8-sig").strip()) < 20:
+            problems.append(f"The NVIDIA key file looks empty: {key}")
+    except OSError:
+        problems.append(f"The NVIDIA key file is missing: {key}")
+
+    total, avail, _load = _memory()
+    if avail < 1.5 * 1024 ** 3:
+        problems.append(f"The PC is low on memory ({avail / 1024 ** 3:.1f} GB of {total / 1024 ** 3:.0f} GB free), "
+                        "which makes Jarvis slow to start and answer. Closing big apps helps.")
+    try:
+        free_c = shutil.disk_usage("C:\\").free
+        if free_c < 5 * 1024 ** 3:
+            problems.append(f"Drive C: is nearly full ({free_c / 1024 ** 3:.1f} GB free).")
+    except OSError:
+        pass
+
+    task = _powershell("(Get-ScheduledTask -TaskName OpenJarvis -ErrorAction SilentlyContinue).State", timeout=20)
+    if not task:
+        problems.append("The 'OpenJarvis' start-at-sign-in task is missing, so Jarvis won't start by himself.")
+    elif task.strip() == "Disabled":
+        problems.append("Starting at sign-in is switched off (the 'OpenJarvis' task is disabled).")
+
+    heals = _recent_lines(LOGS / "self-heal.log", 24)
+    if heals:
+        notes.append(f"In the last 24 hours Jarvis fixed himself {_n(len(heals), 'time')}; latest: "
+                     f"{heals[-1][:160]}")
+    stuck = _recent_lines(LOGS / "startup-stuck.txt", 24, "=====")
+    if stuck:
+        notes.append(f"Start-up was slow or stuck {_n(len(stuck), 'time')} in the last 24 hours "
+                     "(usually because memory was low).")
+    try:
+        errors = (LOGS / "jarvis-server.err.log").read_text(encoding="utf-8", errors="ignore").count("Traceback")
+        if errors:
+            notes.append(f"{_n(errors, 'error')} logged since this start (logs\\jarvis-server.err.log).")
+    except OSError:
+        pass
+
+    head = ("SELF-CHECK: " + ("all good - every part of Jarvis is running." if not problems else
+                              f"{_n(len(problems), 'problem')} found."))
+    parts = [head]
+    if fixed:
+        parts.append("FIXED NOW: " + " ".join(fixed))
+    if problems:
+        parts.append("PROBLEMS: " + " ".join(f"- {p}" for p in problems))
+    if notes:
+        parts.append("WORTH KNOWING: " + " ".join(f"- {n}" for n in notes))
+    parts.append("Running parts checked: server, 4 tool helpers, voice bar, watchdog, listening, internet, "
+                 "NVIDIA key, memory, disk, start-at-sign-in. Say what matters in a sentence or two; offer "
+                 "'fix yourself' or 'restart yourself' if a problem remains.")
+    return "\n".join(parts)
+
+
 TOOLS = {
     "open_app": (tool_open_app, "Open an installed app on the user's Windows PC by its name "
                  "(e.g. 'Notepad', 'Spotify', 'Calculator', 'Chrome', 'WhatsApp', 'Word').",
@@ -840,6 +1685,20 @@ TOOLS = {
                {"action": {"type": "string", "enum": ["get", "set", "up", "down", "mute", "unmute"]},
                 "level": {"type": "integer", "description": "0-100, for set."},
                 "step": {"type": "integer", "description": "For up/down; default 10."}}, ["action"]),
+    "play_music": (tool_play_music, "Play a song, artist, album, soundtrack or kind of music by name, "
+                   "e.g. 'play the Iron Man theme', 'play some lo-fi'. Plays the best match on YouTube in the "
+                   "browser (starts by itself). If the user says 'on Spotify', opens Spotify's search instead "
+                   "(they click play). Write a good search query (song + artist, or 'Iron Man theme music').",
+                   {"query": {"type": "string", "description": "What to play, as a search query."},
+                    "app": {"type": "string", "enum": ["youtube", "spotify"],
+                            "description": "youtube (default) or spotify."}}, ["query"]),
+    "show_directions": (tool_show_directions, "Show a route on Google Maps in the browser: directions to a "
+                        "place, optionally from another place (default: the user's current location), by "
+                        "driving (default), walking, transit (public transport) or bicycling.",
+                        {"destination": {"type": "string", "description": "Where to go (place, address or city)."},
+                         "origin": {"type": "string", "description": "Where from; leave empty for the current location."},
+                         "mode": {"type": "string", "enum": ["driving", "walking", "transit", "bicycling"]}},
+                        ["destination"]),
     "media_control": (tool_media_control, "Control whatever music/video is playing (Spotify, "
                       "YouTube, etc.) like the keyboard's media keys: play, pause, next, previous, stop.",
                       {"action": {"type": "string", "enum": ["play", "pause", "next", "previous", "stop"]}},
@@ -853,7 +1712,27 @@ TOOLS = {
     "lock_pc": (tool_lock_pc, "Lock the PC (Windows sign-in screen). Only when the user clearly "
                 "asks to lock it.", {}, []),
     "battery_status": (tool_battery_status, "Battery percentage, whether it's charging, and "
-                       "time left.", {}, []),
+                       "time left. NOT for battery health, wear, capacity or charge cycles: for those use "
+                       "system_diagnostics with area 'battery'.", {}, []),
+    "jarvis_self_check": (tool_jarvis_self_check, "Jarvis checks (and can repair) HIMSELF - not the PC: "
+                          "his server, tool helpers, voice bar, watchdog, listening, internet, NVIDIA key, memory, "
+                          "disk and start-at-sign-in, plus recent self-repairs. action 'check' (default) only "
+                          "looks; 'fix' also repairs what it can (restarts the voice bar, books a restart if "
+                          "listening is broken); 'restart' restarts Jarvis cleanly in about half a minute. Use for "
+                          "'check yourself', 'are you OK', 'self-check', 'fix yourself', 'heal yourself', 'repair "
+                          "yourself', 'restart yourself', 'something is wrong with you'. For the PC itself use "
+                          "system_diagnostics.",
+                          {"action": {"type": "string", "enum": ["check", "fix", "restart"]}}, []),
+    "system_diagnostics": (tool_system_diagnostics, "Run a read-only health check-up of this PC (system "
+                           "diagnostics): processor and memory use and which apps use the most, drive space and "
+                           "drive health, battery wear, graphics card temperature, Wi-Fi and internet, antivirus "
+                           "and firewall, Windows Update and pending restart, and crashes/sudden shutdowns/"
+                           "hardware errors in the last 7 days. Use for 'check my PC', 'run diagnostics', 'why "
+                           "is my PC slow', 'is my laptop healthy', 'how much RAM/storage is used', 'how hot is "
+                           "it', 'battery health'. Takes about 5-10 seconds. Changes nothing.",
+                           {"area": {"type": "string", "description": "What to check: 'all' (default) or one or "
+                                     "more of cpu, memory, storage, battery, gpu, network, security, windows "
+                                     "(comma-separated). Use 'all' for 'why is my PC slow'."}}, []),
     "set_reminder": (tool_set_reminder, "Remind the user later: at that time a Windows "
                      "notification pops up and Jarvis says it out loud. Use for 'remind me...', "
                      "alarms and wake-ups, including repeating ones. Give EITHER in_minutes OR at "
@@ -881,12 +1760,13 @@ TOOLS = {
                     f"user's home city, {HOME_CITY or 'not set yet - ask which city'}). Free, no key needed.",
                     {"city": {"type": "string",
                               "description": f"City name; omit for {HOME_CITY}." if HOME_CITY else "City name."},
-                     "days": {"type": "integer", "description": "Forecast days 1-7 (default 1)."}}, []),
+                     "days": {"type": "integer", "description": "Forecast days 2-7 (default 2: today and tomorrow)."}}, []),
     "morning_briefing": (tool_morning_briefing, "Start the user's briefing when they ask for a "
                          "'morning briefing', 'daily briefing', 'brief me' or 'what's my day like': "
-                         f"returns date, {HOME_CITY + ' ' if HOME_CITY else ''}weather and today's "
-                         "reminders, plus instructions to "
-                         "add calendar, email and top news.", {}, []),
+                         f"returns date, {HOME_CITY + ' ' if HOME_CITY else ''}weather, today's "
+                         "reminders and the top news headlines. Call it TOGETHER with calendar_events "
+                         "and check_email in the same turn (when those tools exist) - no web_search "
+                         "needed.", {}, []),
     "cancel_reminder": (tool_cancel_reminder, "Cancel a reminder or timer by its number, by a "
                         "word from its text, or 'all'.",
                         {"which": {"type": "string"}}, ["which"]),

@@ -1,5 +1,6 @@
-# Removes Jarvis (installed by the Jarvis setup kit). Started by the "Uninstall Jarvis"
-# shortcut in Desktop\JARVIS. Pictures, screenshots and files on the Desktop are kept.
+# Removes Jarvis (installed by the Jarvis setup kit). Started by Settings > Apps > Installed apps >
+# Jarvis > Uninstall, or by the "Uninstall Jarvis" shortcut in Desktop\JARVIS.
+# Pictures, screenshots and files on the Desktop are kept.
 # Keep this file ASCII-only (Windows PowerShell 5.1 reads it as ANSI).
 
 $ErrorActionPreference = 'Continue'
@@ -47,6 +48,9 @@ foreach ($n in 'Jarvis.lnk', 'Restart Jarvis.lnk', 'Stop Jarvis.lnk', 'Save Goog
 Remove-Item (Join-Path $Desktop 'Jarvis.lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'Jarvis (starts in the background).lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKCU:\Software\Classes\AppUserModelId\OpenJarvis.Jarvis' -Recurse -Force -ErrorAction SilentlyContinue
+# Start menu entry and the Settings > Apps entry (2026-11-29, made by register-app.ps1)
+Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'Jarvis.lnk') -Force -ErrorAction SilentlyContinue
+Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenJarvis' -Recurse -Force -ErrorAction SilentlyContinue
 if ((Test-Path $folder) -and -not (Get-ChildItem $folder -Force)) { Remove-Item $folder -Force }
 Write-Host 'Shortcuts removed.'
 

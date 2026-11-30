@@ -1,0 +1,11 @@
+# Never upload personal files: keys, passwords, settings, logs.
+NVIDIA-API-KEY.txt
+GOOGLE-ACCOUNT.txt
+JARVIS-SETTINGS.txt
+TELEGRAM-BOT-TOKEN.txt
+config.toml
+MEMORY.md
+USER.md
+*.log
+logs/
+data/
