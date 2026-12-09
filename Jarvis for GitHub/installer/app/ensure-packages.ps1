@@ -77,7 +77,7 @@ function Invoke-Uv([string] $what, [string[]] $uvArgs) {
 $probe = @'
 import importlib.util as u, importlib.metadata as m
 need = ["openjarvis_rust", "fastapi", "faster_whisper", "kokoro", "misaki",
-        "spacy", "espeakng_loader", "pdfplumber", "en_core_web_sm"]
+        "spacy", "espeakng_loader", "pdfplumber", "en_core_web_sm", "pypdf"]
 missing = [n for n in need if u.find_spec(n) is None]
 try:
     tv = m.version("torch")
@@ -150,7 +150,7 @@ Write-Log "Missing after an update: $($missing -join ', ')"
 if ($missing[0] -like 'python-broken*') { Write-Log 'Python environment is broken; not attempting repair.'; exit 1 }
 
 # 1) Packages from the lock file (online first, then from the local cache).
-$fromLock = $missing | Where-Object { $_ -notlike 'torch-gpu:*' -and $_ -ne 'en_core_web_sm' -and $_ -ne 'cublas12' -and
+$fromLock = $missing | Where-Object { $_ -notlike 'torch-gpu:*' -and $_ -ne 'en_core_web_sm' -and $_ -ne 'cublas12' -and $_ -ne 'pypdf' -and
                                       -not ($_ -eq 'openjarvis_rust' -and -not $HaveRust -and $RustWheel) }
 if ($fromLock) {
     Push-Location $Src
@@ -169,6 +169,12 @@ if ($missing -contains 'en_core_web_sm' -and (Test-Path $SpacyWheel)) {
 }
 if ($missing -contains 'cublas12' -and (Test-Path $CublasWheel)) {
     [void](Invoke-Uv 'NVIDIA cuBLAS 12' @('pip', 'install', '--offline', '--no-deps', '--python', $Py, $CublasWheel))
+}
+# pypdf (file converter: merge/split/shrink PDFs, 2026-12-09) is not in uv.lock; kept as a local wheel.
+$PypdfWheel = Get-ChildItem (Join-Path $Root 'cache\wheels') -Filter 'pypdf-*.whl' -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+if ($missing -contains 'pypdf' -and $PypdfWheel) {
+    [void](Invoke-Uv 'pypdf (file converter)' @('pip', 'install', '--offline', '--no-deps', '--python', $Py, $PypdfWheel.FullName))
 }
 
 # 3) GPU build of PyTorch, same version as the lock file chose. If that version

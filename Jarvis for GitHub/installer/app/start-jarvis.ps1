@@ -127,6 +127,12 @@ $env:OPENJARVIS_INCLUDE_DATETIME = '1'   # tell the AI today's date and time
 $env:OPENJARVIS_TTS_POLISH = Get-JarvisSetting 'VOICE_POLISH' 'on'
 # How loud the voice is (2026-11-25): normal = Kokoro as made (quiet), loud = ~+9 dB, louder = ~+12 dB.
 $env:OPENJARVIS_TTS_VOLUME = Get-JarvisSetting 'VOICE_VOLUME' 'loud'
+# Jarvis Lite on the phone (2026-12-02) borrows the PC's voice through Tailscale: allow exactly its
+# web address (jarvis-lite\URL.txt) as a browser origin, next to the usual development ones.
+$liteUrl = Join-Path $Root 'jarvis-lite\URL.txt'
+if (Test-Path $liteUrl) {
+    $env:OPENJARVIS_CORS_ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173,' + (Get-Content $liteUrl -Raw).Trim()
+}
 # Load the speaking voice at start (on) or the first time Jarvis speaks (off, saves ~2.7 GB).
 $VoicePreload = (Get-JarvisSetting 'VOICE_PRELOAD' 'off') -in @('on', '1', 'yes', 'true')
 $env:OPENJARVIS_VOICE_PRELOAD = $(if ($VoicePreload) { 'on' } else { 'off' })

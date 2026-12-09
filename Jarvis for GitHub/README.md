@@ -33,6 +33,8 @@ models, so all you need is a free NVIDIA account.
 | **Reminders & timers** | "Remind me at 5:30 pm to call Mom" · "Set a timer for 10 minutes" |
 | **Daily tasks** | "Every day at 8 AM, summarise the top 3 tech news stories" |
 | **Helpers (his own little AIs)** | "Make a helper that every weekday at 7am saves the weather and top news to a note" · "Make a helper that tidies my Desktop into folders when I ask" · "Run my Desktop tidier" — Jarvis writes the helper's job, gives it only the tools it needs (never screen control, the camera or sending email), tries it once, then runs it on its timetable; reports go to a *Helper results* folder |
+| **Study helper** | "Make flashcards from Matrices.pdf" · "Quiz me on my notes" · "Summarise my lecture recording and make a quiz from it" — flip-card and quiz pages (plus an Anki CSV), or a quiz right in the chat; recordings are transcribed on your PC |
+| **WhatsApp** | "Send Mom 'running late' on WhatsApp" — through WhatsApp on your PC; a window shows the contact and exact message, and nothing is sent until you click Send |
 | **PC controls** | "Volume to 30" · "Pause the music" · "Brightness to 50" · "Lock my PC" · "Open Spotify" |
 | **PC check-up** | "Check my PC" · "Run system diagnostics" · "Why is my laptop slow?" (read-only: CPU, memory, drives, battery wear, GPU heat, Wi-Fi, antivirus, updates, crashes) |
 | **Code & charts** | "Sum of the first 1000 primes?" · "Chart the marks in marks.xlsx" · "Test my Python code" — Jarvis writes and runs Python in a locked Windows sandbox (no internet, no programs, only copies of the files you name) and shows charts in the chat |
@@ -62,6 +64,7 @@ models, so all you need is a free NVIDIA account.
 - **A butler's manners and a light sense of humour.** He can call you "sir" (just ask). Say "be serious" to switch the humour off.
 - **Heals himself:** restarted automatically if he stops answering or gets stuck while starting; a tool helper that stops starts again when next needed, and the voice bar comes back within a minute. Every repair is noted in `logs\self-heal.log`.
 - **A proper Windows app:** a Start-menu entry, an entry in *Settings › Apps › Installed apps* (with Uninstall), and an icon next to the clock (click to open; right-click for Command center, Restart, Stop). It starts by itself when you sign in to Windows. Its logo is Jarvis's own glowing core in blue HUD rings.
+- **Same chats on every device:** chats are kept by Jarvis on your PC, so any browser that opens Jarvis (another PC, or your phone through a private network such as Tailscale) sees the same history, and new messages, renames and deletes show up everywhere within seconds.
 - **Faster voice on NVIDIA graphics cards:** if you have one, listening and speaking run on it automatically,
   and listening uses Whisper *large-v3-turbo* (far fewer mistakes with Indian-English accents than the
   smaller model used without a graphics card). Put names you often say in `VOICE_WORDS` in

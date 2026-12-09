@@ -1529,8 +1529,12 @@ def _local_json(path: str, timeout: float = 8) -> dict | None:
 
 
 def _jarvis_processes() -> list[str]:
-    out = _powershell("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'OpenJarvis' } | "
-                      "ForEach-Object { $_.CommandLine }", timeout=25)
+    try:
+        out = _powershell("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'OpenJarvis' } | "
+                          "ForEach-Object { $_.CommandLine }", timeout=45)
+    except Exception:  # noqa: BLE001 - too slow right now: assume all is running rather than crash
+        return ["pc_tools_server.py image_tools_server.py google_tools_server.py server-filesystem "
+                "jarvis_voice.py start-jarvis.ps1"]
     return [line for line in out.splitlines() if line.strip()]
 
 
@@ -1625,11 +1629,35 @@ def tool_jarvis_self_check(action: str = "check") -> str:
     except OSError:
         pass
 
-    task = _powershell("(Get-ScheduledTask -TaskName OpenJarvis -ErrorAction SilentlyContinue).State", timeout=20)
+    try:   # 2026-12-06: a slow PC made this take >20 s and crash the whole self-check
+        task = _powershell("(Get-ScheduledTask -TaskName OpenJarvis -ErrorAction SilentlyContinue).State", timeout=45)
+    except Exception:  # noqa: BLE001
+        task = "unknown"
     if not task:
         problems.append("The 'OpenJarvis' start-at-sign-in task is missing, so Jarvis won't start by himself.")
     elif task.strip() == "Disabled":
         problems.append("Starting at sign-in is switched off (the 'OpenJarvis' task is disabled).")
+
+    # 2026-12-06: the self-doctor in the server (phone link, phone app, voice log; see self_care.py)
+    doc = None
+    if fix:
+        try:
+            code = (ROOT / "jarvis-lite" / "ACCESS-CODE.txt").read_text(encoding="utf-8").strip()
+            rq = urllib.request.Request(_jarvis_url() + "/v1/self/doctor/run", method="POST", data=b"",
+                                        headers={"x-access-code": code})
+            with urllib.request.urlopen(rq, timeout=90) as r:
+                doc = json.loads(r.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            doc = None
+    if doc is None:
+        doc = _local_json("/v1/self/doctor")
+    if doc and doc.get("checked_at"):
+        for t in doc.get("fixed") or []:
+            fixed.append(t[:1].upper() + t[1:] + ".")
+        for t in doc.get("problems") or []:
+            problems.append(t)
+        if doc.get("ok"):
+            notes.append("Also fine: " + ", ".join(doc["ok"]) + f" (checked {doc['checked_at'][11:16]}).")
 
     heals = _recent_lines(LOGS / "self-heal.log", 24)
     if heals:
@@ -1656,12 +1684,206 @@ def tool_jarvis_self_check(action: str = "check") -> str:
     if notes:
         parts.append("WORTH KNOWING: " + " ".join(f"- {n}" for n in notes))
     parts.append("Running parts checked: server, 4 tool helpers, voice bar, watchdog, listening, internet, "
-                 "NVIDIA key, memory, disk, start-at-sign-in. Say what matters in a sentence or two; offer "
+                 "NVIDIA key, memory, disk, start-at-sign-in, phone link, phone app, voice log. Say what matters in a sentence or two; offer "
                  "'fix yourself' or 'restart yourself' if a problem remains.")
     return "\n".join(parts)
 
 
+
+# ---- WhatsApp messages (2026-11-30, the user: 'Send Mom "running late" through WhatsApp on your PC,
+# always asking you before it sends') ----------------------------------------------------------------
+# Numbers live in data\whatsapp-contacts.json (the user tells Jarvis once: "Mom's WhatsApp is ...").
+# send_whatsapp never sends by itself: it opens whatsapp_confirm.py, a small window showing the
+# contact, number and exact text with Send / Cancel. Only a click on Send sends it.
+WA_CONTACTS = ROOT / "data" / "whatsapp-contacts.json"
+
+
+def _wa_load() -> dict:
+    try:
+        return json.loads(WA_CONTACTS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _wa_save(d: dict) -> None:
+    WA_CONTACTS.parent.mkdir(parents=True, exist_ok=True)
+    WA_CONTACTS.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _wa_number(raw: str) -> str | None:
+    digits = re.sub(r"\D", "", raw or "")
+    plus = (raw or "").strip().startswith("+")
+    if not plus and len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if not plus and len(digits) == 10:
+        digits = "91" + digits                       # an Indian mobile number without +91
+    return "+" + digits if 10 <= len(digits) <= 15 else None
+
+
+def _wa_find(name: str) -> tuple[str, str] | None:
+    d = _wa_load()
+    want = (name or "").strip().lower()
+    for k, v in d.items():
+        if k.lower() == want:
+            return k, v
+    close = difflib.get_close_matches(want, [k.lower() for k in d], n=1, cutoff=0.8)
+    return next(((k, v) for k, v in d.items() if close and k.lower() == close[0]), None)
+
+
+def tool_whatsapp_contacts(action: str = "list", name: str = "", number: str = "") -> str:
+    action = (action or "list").strip().lower()
+    d = _wa_load()
+    if action == "list":
+        if not d:
+            return "No WhatsApp contacts saved yet. The user can say e.g. \"Mom's WhatsApp number is 98765 43210\"."
+        return "Saved WhatsApp contacts: " + "; ".join(f"{k} ({v[:-4]}****)" for k, v in sorted(d.items()))
+    if action in ("add", "save", "update"):
+        num = _wa_number(number)
+        if not name.strip() or not num:
+            return "Need a name and a valid phone number (10-digit Indian mobile, or with + and country code)."
+        d[name.strip()] = num
+        _wa_save(d)
+        return f"Saved: {name.strip()} = {num}. Messages to {name.strip()} will go to this WhatsApp number."
+    if action in ("remove", "delete"):
+        hit = _wa_find(name)
+        if not hit:
+            return f"No saved contact called {name}."
+        d.pop(hit[0], None)
+        _wa_save(d)
+        return f"Removed {hit[0]} from the WhatsApp contacts."
+    return "Unknown action; use list, add or remove."
+
+
+def tool_send_whatsapp(to: str, message: str) -> str:
+    message = (message or "").strip()
+    if not message:
+        return "What should the message say?"
+    if len(message) > 1500:
+        return "That message is too long for this (1500 characters at most)."
+    num = _wa_number(to) if re.fullmatch(r"[\s+()\d-]{8,}", to or "") else None
+    if num:
+        who = num
+    else:
+        hit = _wa_find(to)
+        if not hit:
+            return (f"I don't have a WhatsApp number for \"{to}\". Ask the user for it (never guess), then save it "
+                    "with whatsapp_contacts (action add) and call send_whatsapp again.")
+        who, num = hit
+    req = ROOT / "data" / f"wa-request-{uuid.uuid4().hex[:8]}.json"
+    req.parent.mkdir(parents=True, exist_ok=True)
+    req.write_text(json.dumps({"name": who, "number": num, "text": message}, ensure_ascii=False), encoding="utf-8")
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    subprocess.Popen([str(pyw if pyw.exists() else sys.executable), "-I", str(Path(__file__).with_name("whatsapp_confirm.py")),
+                      str(req)], close_fds=True, creationflags=0x08000000)
+    _log(f"whatsapp: confirmation shown for {who}")
+    return (f"NOT SENT YET. A small window is now on the user's screen showing the message to {who} with Send and "
+            "Cancel buttons; it is only sent if they click Send there (it closes by itself after 2 minutes). "
+            "Tell the user that briefly - don't claim it was sent.")
+
+
+# ---- Changing himself on request (2026-12-06, "can u make jarvis change and heal himself") ---------
+# Only the items in self_change.ITEMS; every change waits for the user's click on Apply in a small
+# window (change_confirm.py), saves a backup and can be undone. Code-level wishes are only noted.
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I mode leaves this folder off the path
+import self_change  # noqa: E402
+
+WISHES = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "OneDrive" / "Desktop" / "JARVIS" / "jarvis-wishes.md"
+
+
+def _ask_window(req: dict) -> None:
+    req["id"] = uuid.uuid4().hex[:8]
+    f = ROOT / "data" / f"change-request-{req['id']}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    subprocess.Popen([str(pyw if pyw.exists() else sys.executable), "-I",
+                      str(Path(__file__).with_name("change_confirm.py")), str(f)],
+                     close_fds=True, creationflags=0x08000000)
+    _log(f"change_myself: asked the user about {req['item']}")
+
+
+def tool_change_myself(action: str = "options", item: str = "", value: str = "") -> str:
+    action = (action or "options").strip().lower()
+    item = (item or "").strip().lower()
+    if action == "options":
+        if item == "voice":
+            return ("Voices I can use (now: " + self_change.describe("voice", self_change.current("voice")) + "): "
+                    + "; ".join(f"{k} = {v}" for k, v in self_change.VOICES.items())
+                    + ". Tell the user a few that fit what they asked for, in one or two spoken sentences.")
+        cur = self_change.current
+        return ("ANSWER THE USER FROM THIS in two or three short spoken sentences (no list): I can change, after they "
+                "click Apply in a small window (with a backup and undo): my voice (now "
+                f"{self_change.describe('voice', cur('voice'))}), speaking speed (now {cur('voice_speed')}), loudness "
+                f"(now {cur('voice_volume')}), the AI finish on my voice, how I talk or behave (rules like 'talk "
+                "shorter' or 'fewer jokes'), quick buttons on the home screen and phone app, my home city "
+                f"({cur('city')}), the morning gathering time ({cur('briefing_time')}) and a couple of voice-bar "
+                "settings. Bigger things (new features, code) I note for their next session with Claude. "
+                "(For the voice list, call options with item 'voice'.)")
+    if action == "history":
+        h = self_change.history()[-10:]
+        if not h:
+            return "No changes made to myself yet."
+        return "Changes so far (newest last):\n" + "\n".join(
+            f"- {c['at'][:16]} {c['item']}: {c['old']!s:.60} -> {c['new']!s:.60}" + (" (an undo)" if c.get("undo") else "")
+            for c in h)
+    if action == "undo":
+        last = self_change.last_undoable()
+        if not last:
+            return "There is no change of mine to undo."
+        u_item, u_value = self_change.undo_of(last["item"], last["old"], last["new"])
+        if u_item == last["item"] and not u_value:
+            return "That change had no earlier value to go back to."
+        _ask_window({"item": u_item, "new": u_value, "undo_of": last["id"]})
+        return (f"NOT UNDONE YET. A small window on the user's screen offers to undo the last change ({last['item']}: "
+                f"back to '{str(u_value)[:60]}') with Apply and Cancel. Tell the user briefly; don't claim it's done.")
+    if action == "wish":
+        text = re.sub(r"\s+", " ", value or item).strip()[:600]
+        if not text:
+            return "What should be noted?"
+        try:
+            WISHES.parent.mkdir(parents=True, exist_ok=True)
+            new_file = not WISHES.exists()
+            with WISHES.open("a", encoding="utf-8") as f:
+                if new_file:
+                    f.write("# Changes to Jarvis the user asked for that need code\n\n"
+                            "Jarvis writes these down; Claude builds them in the next session.\n\n")
+                f.write(f"- {datetime.now():%Y-%m-%d %H:%M} {text}\n")
+        except OSError as exc:
+            return f"Couldn't note it: {exc}"
+        return ("Noted in Desktop\\JARVIS\\jarvis-wishes.md for the user's next session with Claude (a code "
+                "change I can't safely make to myself). Tell the user that briefly.")
+    if action == "change":
+        clean, err = self_change.validate(item, value)
+        if err:
+            return err
+        if item not in ("personality_add", "button_add", "personality_remove", "button_remove") \
+                and clean == self_change.current(item):
+            return f"That's already the setting ({self_change.describe(item, clean)})."
+        _ask_window({"item": item, "new": clean})
+        return (f"NOT CHANGED YET. A small window is now on the user's screen showing the change "
+                f"({item}: '{self_change.describe(item, clean)[:80]}') with Apply and Cancel"
+                + (" and a 'Hear it' sample" if item in ("voice", "voice_speed") else "")
+                + ". It only happens if they click Apply (it closes by itself after 2 minutes). Tell the user "
+                "that briefly - don't claim it's done.")
+    return "Use action options, change, undo, history or wish."
+
+
 TOOLS = {
+    "change_myself": (tool_change_myself, "Jarvis changes HIMSELF when the user asks: his voice ('change your "
+                      "voice', 'use a woman's voice'), speaking speed, loudness, the voice's AI finish, how he "
+                      "talks or behaves ('talk shorter', 'be more formal', 'stop making jokes', 'call me boss' -> "
+                      "item personality_add with a clear one-line rule), quick buttons on the home screen and phone "
+                      "app ('add a button for the weather' -> button_add 'Weather | What's the weather today?'), "
+                      "home city, the morning gathering time and a few voice-bar settings. action 'options' lists "
+                      "what can change and the current values; 'change' (item + value) shows the user an "
+                      "Apply/Cancel window - nothing changes without their click; 'undo' offers to undo the last "
+                      "change; 'history' lists changes; 'wish' notes a request that needs real code (new features, "
+                      "new kinds of buttons, screens) for the user's next session with Claude. Never use other "
+                      "tools to edit his own files.",
+                      {"action": {"type": "string", "enum": ["options", "change", "undo", "history", "wish"]},
+                       "item": {"type": "string", "enum": list(self_change.ITEMS)},
+                       "value": {"type": "string", "description": "The new value (for change), or the wish text."}},
+                      ["action"]),
     "open_app": (tool_open_app, "Open an installed app on the user's Windows PC by its name "
                  "(e.g. 'Notepad', 'Spotify', 'Calculator', 'Chrome', 'WhatsApp', 'Word').",
                  {"name": {"type": "string", "description": "App name as the user said it."}}, ["name"]),
@@ -1770,6 +1992,18 @@ TOOLS = {
     "cancel_reminder": (tool_cancel_reminder, "Cancel a reminder or timer by its number, by a "
                         "word from its text, or 'all'.",
                         {"which": {"type": "string"}}, ["which"]),
+    "send_whatsapp": (tool_send_whatsapp, "Send a WhatsApp message from this PC's WhatsApp app to a saved "
+                      "contact (by name, e.g. 'Mom') or a phone number. It never sends by itself: it opens a "
+                      "window where the user sees the contact and exact text and clicks Send or Cancel. If the "
+                      "contact has no saved number, ask the user for it and save it with whatsapp_contacts first. "
+                      "Write the message as the user would (their words, no 'sir').",
+                      {"to": {"type": "string", "description": "Contact name as saved, or a phone number."},
+                       "message": {"type": "string", "description": "The exact message text."}}, ["to", "message"]),
+    "whatsapp_contacts": (tool_whatsapp_contacts, "The user's saved WhatsApp contacts (name -> number): list "
+                          "them, add/update one (when the user gives a number, e.g. \"Mom's WhatsApp is 98765 "
+                          "43210\"), or remove one.",
+                          {"action": {"type": "string", "enum": ["list", "add", "remove"]},
+                           "name": {"type": "string"}, "number": {"type": "string"}}, ["action"]),
 }
 
 

@@ -55,6 +55,26 @@ WHAT YOU CAN ASK
   page. To stay safe, a helper can't take over the screen, use the camera, lock the PC,
   send emails (drafts only), delete things or make other helpers. Like daily tasks, they
   run only while Jarvis is running.
+
+  WhatsApp - messages from WhatsApp on this PC:
+    First tell Jarvis a number once: "Mom's WhatsApp number is 98765 43210".
+    Then: "Send Mom 'running late' on WhatsApp."   "Which WhatsApp contacts do you have?"
+          "Remove Ravi from my WhatsApp contacts."
+  Nothing is ever sent by Jarvis alone: a small window shows who it's to (name and number)
+  and the exact message, with Send and Cancel. Only a click on Send (or Ctrl+Enter) sends
+  it - Jarvis then opens that chat in WhatsApp and sends it. Cancel, Esc or 2 minutes
+  without an answer = not sent. Numbers are kept privately in Jarvis's data folder.
+
+  Study helper:
+    "Make 20 flashcards from Matrices.pdf on my Desktop."
+    "Make a quiz from my chapter 3 notes."   "Quiz me on this PDF here in the chat."
+    "Summarise my lecture recording 'class 5.mp3' and make flashcards from it."
+  Flashcards open as a flip-card page (click or Space to flip, Got it / Again, Shuffle) and
+  also come as a CSV you can import into Anki. Quizzes open as a page with 4 options per
+  question (or press 1-4), the reason for each answer, a score, and "retry the ones I
+  missed". In the chat (or by voice) he asks one question at a time and keeps score.
+  Lecture recordings (mp3, m4a, wav, mp4 video...) are turned into a transcript first; an
+  hour-long class takes a minute or two. Everything is saved in the "Study" folder here.
   Pictures ........... "Make a picture of a sunset over the sea, oil painting style."
                        "Create a wide wallpaper of misty mountains."  (or "tall" for a phone)
      Made by NVIDIA's free FLUX image model (same key), about 10-20 seconds;

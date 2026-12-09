@@ -46,15 +46,16 @@ KEY_FILE = ROOT / "NVIDIA-API-KEY.txt"
 API = "https://ai.api.nvidia.com/v1/genai/"
 # ~1 megapixel each (the hosted models' limit); wide/tall are 16:9 / 9:16.
 SHAPES = {"square": (1024, 1024), "wide": (1360, 768), "tall": (768, 1360)}
+# 2026-12-01: NVIDIA now refuses a "seed" field on these models (422 extra_forbidden), so none is sent.
 MODELS = [
     ("black-forest-labs/flux-3-image-klein", lambda p, w, h, s: {"prompt": p, "width": w, "height": h,
-                                                               "seed": s, "steps": 50}, 90),
+                                                               "steps": 50}, 90),
     ("black-forest-labs/flux.2-klein-4b", lambda p, w, h, s: {"prompt": p, "width": w, "height": h,
-                                                            "seed": s, "steps": 4}, 90),
+                                                            "steps": 4}, 90),
     ("black-forest-labs/flux.1-schnell", lambda p, w, h, s: {"prompt": p, "width": w, "height": h,
-                                                           "seed": s, "steps": 4}, 120),
+                                                           "steps": 4}, 120),
     ("black-forest-labs/flux.1-dev", lambda p, w, h, s: {"prompt": p, "mode": "base", "cfg_scale": 3.5,
-                                                       "width": w, "height": h, "seed": s, "steps": 30}, 150),
+                                                       "width": w, "height": h, "steps": 30}, 150),
 ]
 
 
@@ -125,9 +126,10 @@ def _allowed_photo(path_str: str) -> Path:
     if not p.is_absolute():
         p = desktop() / p
     p = p.resolve()
-    d = desktop().resolve()
-    if not (p == d or p.is_relative_to(d)):
-        raise PermissionError("For privacy I can only edit pictures inside the Desktop folder.")
+    import code_runner                                  # 2026-12-06: the user's own folders (was: Desktop)
+    if not code_runner.is_allowed(p, desktop()):
+        raise PermissionError("That folder is locked for privacy (Windows, programs, AppData and Jarvis's own "
+                              "files). I can edit pictures in your own folders and on D:.")
     if not p.is_file():
         raise FileNotFoundError(f"Picture not found: {p}")
     if p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic"):
@@ -511,9 +513,10 @@ def _allowed_file(path_str: str) -> Path:
     if not p.is_absolute():
         p = desktop() / p
     p = p.resolve()
-    d = desktop().resolve()
-    if not (p == d or p.is_relative_to(d)):
-        raise PermissionError("For privacy I can only open files inside the Desktop folder.")
+    import code_runner                                  # 2026-12-06: the user's own folders (was: Desktop)
+    if not code_runner.is_allowed(p, desktop()):
+        raise PermissionError("That folder is locked for privacy (Windows, programs, AppData and Jarvis's own "
+                              "files). I can open files in your own folders and on D:.")
     if not p.is_file():
         raise FileNotFoundError(f"File not found: {p}")
     return p
@@ -1035,6 +1038,112 @@ def tool_youtube_latest(channel: str, count: int = 5) -> str:
             + "\nTo play one, open its link with open_website. Don't read the links aloud.")
 
 
+# ---- YouTube studio (2026-12-06, "add all": a helper for the user's own channel) -----------------
+# The channel is remembered as YOUTUBE_CHANNEL in JARVIS-SETTINGS.txt. Views come from the channel's
+# public feed (latest 15 uploads; no API key); each check is kept in data\youtube-stats.json so
+# Jarvis can say how much each video grew since last time. Scripts are saved in Desktop\JARVIS\YouTube.
+YT_STATS = ROOT / "data" / "youtube-stats.json"
+
+
+def _yt_setting(name: str, value: str | None = None) -> str:
+    f = ROOT / "JARVIS-SETTINGS.txt"
+    lines = f.read_text(encoding="utf-8-sig").splitlines() if f.exists() else []
+    for i, line in enumerate(lines):
+        k, sep, v = line.partition("=")
+        if sep and not k.strip().startswith("#") and k.strip() == name:
+            if value is None:
+                return v.strip()
+            lines[i] = f"{name}={value}"
+            break
+    else:
+        if value is None:
+            return ""
+        lines += ["", "# YOUTUBE_CHANNEL - the user's own YouTube channel (set by Jarvis when asked).", f"{name}={value}"]
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return value
+
+
+def _yt_feed(cid: str) -> tuple[str, list[dict]]:
+    import xml.etree.ElementTree as ET
+
+    feed = ET.fromstring(_yt_get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"))
+    ns = {"a": "http://www.w3.org/2005/Atom", "m": "http://search.yahoo.com/mrss/", "yt": "http://www.youtube.com/xml/schemas/2015"}
+    vids = []
+    for e in feed.findall("a:entry", ns):
+        st = e.find("m:group/m:community/m:statistics", ns)
+        rt = e.find("m:group/m:community/m:starRating", ns)
+        link = e.find("a:link", ns)
+        vids.append({"id": e.findtext("yt:videoId", default="", namespaces=ns),
+                     "title": e.findtext("a:title", default="", namespaces=ns),
+                     "published": e.findtext("a:published", default="", namespaces=ns)[:10],
+                     "views": int(st.get("views")) if st is not None and (st.get("views") or "").isdigit() else 0,
+                     "likes": int(rt.get("count")) if rt is not None and (rt.get("count") or "").isdigit() else 0,
+                     "short": "/shorts/" in (link.get("href") if link is not None else "")})
+    return feed.findtext("a:title", default="your channel", namespaces=ns), vids
+
+
+def tool_youtube_studio(action: str = "stats", channel: str = "", title: str = "", text: str = "") -> str:
+    import time as _t
+    from datetime import datetime
+
+    action = (action or "stats").lower()
+    if action == "set_channel":
+        cid = _yt_channel_id(channel)
+        if not cid:
+            return f"Couldn't find the channel '{channel}'. Ask the user for its link (youtube.com/@...)."
+        name, _ = _yt_feed(cid)
+        _yt_setting("YOUTUBE_CHANNEL", cid)
+        return f"Saved: the user's channel is {name}. Now 'stats' and 'ideas' use it."
+    if action == "save_script":
+        if not text.strip():
+            return "Write the script first, then call save_script with title and text."
+        folder = desktop() / "JARVIS" / "YouTube"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", title or "Video script").strip()[:70] or "Video script"
+        f = folder / f"{name}.txt"
+        f.write_text(text.strip() + "\n", encoding="utf-8")
+        try:
+            os.startfile(str(f))  # noqa: S606 - our own text file
+        except OSError:
+            pass
+        return f"Script saved and opened: {f}. Tell the user briefly."
+    cid = _yt_setting("YOUTUBE_CHANNEL") or (_yt_channel_id(channel) if channel else "")
+    if not cid:
+        return ("I don't know the user's channel yet. Ask for its name or link, then call youtube_studio with "
+                "action 'set_channel'.")
+    try:
+        name, vids = _yt_feed(cid)
+    except Exception as exc:  # noqa: BLE001
+        return f"Couldn't read the channel right now ({exc.__class__.__name__}); try again in a moment."
+    if not vids:
+        return f"{name} has no public videos yet."
+    hist = json.loads(YT_STATS.read_text(encoding="utf-8")) if YT_STATS.exists() else []
+    prev = next((h for h in reversed(hist) if _t.time() - h["at"] > 6 * 3600), None)
+    hist.append({"at": _t.time(), "views": {v["id"]: v["views"] for v in vids}})
+    YT_STATS.parent.mkdir(parents=True, exist_ok=True)
+    YT_STATS.write_text(json.dumps(hist[-120:]), encoding="utf-8")
+    if action == "ideas":
+        top = sorted(vids, key=lambda v: -v["views"])
+        return (f"Channel {name}: its latest {len(vids)} uploads by views (best first):\n"
+                + "\n".join(f"- {v['title']} ({'Short' if v['short'] else 'video'}, {v['views']:,} views, "
+                            f"{v['likes']:,} likes, {v['published']})" for v in top)
+                + "\nSuggest new video ideas (with catchy titles and a hook) that build on what got the most views, "
+                "and say why. Offer to write a script (then save it with save_script).")
+    total = sum(v["views"] for v in vids)
+    lines = []
+    for v in vids[:10]:
+        grew = ""
+        if prev and v["id"] in prev["views"]:
+            d = v["views"] - prev["views"][v["id"]]
+            grew = f", +{d:,} since {datetime.fromtimestamp(prev['at']):%a %d %b}" if d else ", no change"
+        lines.append(f"- {v['title']}: {v['views']:,} views, {v['likes']:,} likes ({v['published']}{grew})")
+    best = max(vids, key=lambda v: v["views"])
+    return (f"Channel {name} - latest {len(vids)} uploads have {total:,} views in all. Best: '{best['title']}' "
+            f"({best['views']:,}).\n" + "\n".join(lines)
+            + ("" if prev else "\n(First check saved - next time I can say how much each video grew.)")
+            + "\nSummarise for the user in two or three spoken sentences.")
+
+
 # ---- Word and Excel files (added 2026-11-23, from the user's second video) --------------------
 # Written directly as Office Open XML (no extra packages), saved in Desktop\Jarvis documents
 # (the Desktop is in OneDrive here, so they're backed up to the cloud too) and opened in Word/Excel.
@@ -1357,7 +1466,7 @@ def tool_run_code(code: str, files: list | str = "", stdin: str = "", timeout: f
     if r["inputs"]:
         parts.append("Files given to the code (copies): " + ", ".join(r["inputs"]))
     if r["refused"]:
-        parts.append("Not given (only files on the Desktop can be used): " + ", ".join(r["refused"]))
+        parts.append("Not given (only the user's own folders and D: can be used): " + ", ".join(r["refused"]))
     if r["outputs"]:
         parts.append(f"FILES IT MADE (copied to {r['saved_to']}): " + ", ".join(r["outputs"]))
     if r["images"]:
@@ -1393,7 +1502,7 @@ TOOLS = {
         "more_contrast, less_contrast, more_colour, less_colour (amount 0-100, default 30), "
         "rotate_left, rotate_right, flip, crop_square, resize (width in pixels). Runs on this PC "
         "(private). Saves a new copy and opens it; the original is never changed.",
-        {"path": {"type": "string", "description": "Full path of the picture (Desktop only)."},
+        {"path": {"type": "string", "description": "Full path of the picture (any of the user's own folders or D:)."},
          "action": {"type": "string", "enum": EDITS},
          "amount": {"type": "number", "description": "Strength 0-100 for adjustments/blur/sharpen."},
          "width": {"type": "integer", "description": "New width in pixels, for resize."},
@@ -1407,7 +1516,7 @@ TOOLS = {
         "the photo and paints a NEW picture of the same scene, so people's faces and small "
         "details won't match exactly (tell the user this). Takes ~15 s. Saves a new copy and "
         "opens it; the original is never changed. For exact edits use edit_photo instead.",
-        {"path": {"type": "string", "description": "Full path of the picture (Desktop only)."},
+        {"path": {"type": "string", "description": "Full path of the picture (any of the user's own folders or D:)."},
          "style": {"type": "string", "description": "The art style, in a few words."},
          "open": {"type": "boolean", "description": "Open the result on screen (default true)."}},
         ["path", "style"],
@@ -1418,7 +1527,7 @@ TOOLS = {
         "or any picture on the Desktop) and answer a question about it with a vision AI: what's in it, "
         "read its text, explain a diagram or error screenshot, identify things. ALWAYS call this for "
         "attached pictures instead of guessing. (For the live screen use look_at_screen instead.)",
-        {"path": {"type": "string", "description": "Full path of the picture (Desktop only)."},
+        {"path": {"type": "string", "description": "Full path of the picture (any of the user's own folders or D:)."},
          "question": {"type": "string", "description": "What the user wants to know about the picture."}},
         ["path"],
     ),
@@ -1428,7 +1537,7 @@ TOOLS = {
         "(.txt .md .csv .json ...) on the Desktop, e.g. one the user attached in the chat (saved in "
         "Desktop\\Jarvis uploads), so you can summarise it or answer questions about it. "
         "For PDFs use pdf_extract; for pictures use look_at_image.",
-        {"path": {"type": "string", "description": "Full path of the file (Desktop only)."}},
+        {"path": {"type": "string", "description": "Full path of the file (any of the user's own folders or D:)."}},
         ["path"],
     ),
     "look_at_screen": (
@@ -1519,6 +1628,19 @@ TOOLS = {
          "stdin": {"type": "string", "description": "Text typed into the program's input() calls, if any."},
          "timeout": {"type": "number", "description": "Seconds before it is stopped (default 30, max 120)."}},
         ["code"],
+    ),
+    "youtube_studio": (
+        tool_youtube_studio,
+        "Helper for the USER'S OWN YouTube channel: action 'stats' (views and likes of their latest uploads and how "
+        "much each grew since the last check), 'ideas' (their uploads ranked by views, to suggest new video ideas and "
+        "titles that build on what works), 'save_script' (save a script you wrote: title + text, in "
+        "JARVIS\\YouTube) and 'set_channel' (remember their channel: name, @handle or link). For other people's "
+        "channels use youtube_latest.",
+        {"action": {"type": "string", "enum": ["stats", "ideas", "save_script", "set_channel"]},
+         "channel": {"type": "string", "description": "For set_channel: the channel name, @handle or link."},
+         "title": {"type": "string", "description": "For save_script."},
+         "text": {"type": "string", "description": "For save_script: the full script."}},
+        ["action"],
     ),
     "youtube_latest": (
         tool_youtube_latest,

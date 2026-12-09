@@ -36,7 +36,16 @@ model = "nvidia/nemotron-3.5-bolt-e4b"
 #   his own helpers - small AI workers for a repetitive job, run on a timetable or when asked.
 #   Each gets only the tools it needs from a safe list (src/openjarvis/tools/jarvis_helpers.py);
 #   reports go to Desktop\JARVIS\Helper results. They also show on the Agents page.
-enabled = "web_search,calculator,schedule_task,list_scheduled_tasks,pause_scheduled_task,resume_scheduled_task,cancel_scheduled_task,list_allowed_directories,list_directory,list_directory_with_sizes,search_files,get_file_info,read_text_file,read_multiple_files,write_file,edit_file,create_directory,move_file,open_app,list_apps,open_folder,open_file,open_website,open_settings,create_image,volume,media_control,brightness,take_screenshot,lock_pc,battery_status,system_diagnostics,jarvis_self_check,set_reminder,set_timer,list_reminders,cancel_reminder,memory_manage,user_profile_manage,pdf_extract,edit_photo,restyle_photo,weather_forecast,morning_briefing,check_email,read_email,calendar_events,look_at_screen,read_webpage,youtube_transcript,read_clipboard,write_clipboard,look_at_image,read_document,screen_lens,look_through_camera,play_music,show_directions,show_on_screen,take_over_screen,save_email_draft,add_calendar_event,create_document,youtube_latest,run_code,make_helper,run_helper,list_helpers,change_helper,delete_helper"
+# send_whatsapp / whatsapp_contacts (2026-11-30, pc-tools): WhatsApp messages from the WhatsApp
+#   Desktop app, by saved contact name. Never sent without the user's click: a Send / Cancel
+#   window (pc-tools\whatsapp_confirm.py) shows the contact, number and exact text first.
+# transcribe_recording / make_flashcards / make_quiz (2026-12-01): study helper - lecture
+#   recordings to transcripts, flashcard and quiz pages in Desktop\JARVIS\Study
+#   (src/openjarvis/tools/jarvis_study.py).
+# convert_files / summarize (2026-12-09, "add more things": file converter + summaries): PDFs and
+#   photos (to PDF, merge, split, pages, rotate, shrink, PDF->Word, PDF->pictures) and whole-video /
+#   article / document summaries (src/openjarvis/tools/jarvis_extra.py, image-tools/fetch_text.py).
+enabled = "web_search,calculator,schedule_task,list_scheduled_tasks,pause_scheduled_task,resume_scheduled_task,cancel_scheduled_task,list_allowed_directories,list_directory,list_directory_with_sizes,search_files,get_file_info,read_text_file,read_multiple_files,write_file,edit_file,create_directory,move_file,open_app,list_apps,open_folder,open_file,open_website,open_settings,create_image,volume,media_control,brightness,take_screenshot,lock_pc,battery_status,system_diagnostics,jarvis_self_check,set_reminder,set_timer,list_reminders,cancel_reminder,memory_manage,user_profile_manage,pdf_extract,edit_photo,restyle_photo,weather_forecast,morning_briefing,check_email,read_email,calendar_events,look_at_screen,read_webpage,youtube_transcript,read_clipboard,write_clipboard,look_at_image,read_document,screen_lens,look_through_camera,play_music,show_directions,show_on_screen,take_over_screen,save_email_draft,add_calendar_event,create_document,youtube_latest,run_code,make_helper,run_helper,list_helpers,change_helper,delete_helper,send_whatsapp,whatsapp_contacts,transcribe_recording,make_flashcards,make_quiz,convert_files,summarize"
 
 [tools.mcp]
 enabled = true

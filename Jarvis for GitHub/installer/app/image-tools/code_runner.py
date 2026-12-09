@@ -165,6 +165,24 @@ def ready() -> str | None:
     return None
 
 
+def allowed_roots(desktop: Path | None = None) -> list[Path]:
+    """The user's own folders Jarvis may read (2026-12-06, "All my files"): [security] allowed_dirs
+    in ~/.openjarvis/config.toml (user-profile folders + D:). Falls back to the Desktop."""
+    try:
+        import tomllib
+        cfg = tomllib.loads((Path.home() / ".openjarvis" / "config.toml").read_text(encoding="utf-8"))
+        dirs = [Path(d).resolve() for d in cfg.get("security", {}).get("allowed_dirs", []) if d]
+        if dirs:
+            return dirs
+    except Exception:  # noqa: BLE001
+        pass
+    return [desktop.resolve()] if desktop else []
+
+
+def is_allowed(p: Path, desktop: Path | None = None) -> bool:
+    return any(p == r or p.is_relative_to(r) for r in allowed_roots(desktop))
+
+
 def run(code: str, desktop: Path, files: list[str] | None = None, stdin: str = "", timeout: float = 30) -> dict:
     """Run Python code safely. `files`: Desktop files to copy in (by path or name). Returns a dict.
     Smart App Control sometimes refuses a library file for a moment (seen with spaCy and Pillow
@@ -204,7 +222,8 @@ def _run_once(code: str, desktop: Path, files: list[str] | None, stdin: str, tim
             p = desk / p
         try:
             p = p.resolve()
-            p.relative_to(desk)                       # Desktop files only
+            if not is_allowed(p, desk):               # the user's own folders only (was: Desktop)
+                raise ValueError(p)
         except (OSError, ValueError):
             refused.append(str(f))
             continue
