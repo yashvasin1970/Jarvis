@@ -455,6 +455,13 @@ def tool_look_at_screen(question: str = "") -> str:
         pass
     jarvis, home, minimized = None, None, False
     mini, mini_home = _mini_aside()       # the small "Jarvis answer" window, if it is open
+    # The floating buddy (2026-12-11) and its bubble/card step aside while this flag file exists.
+    aside = ROOT / "data" / "buddy-aside"
+    try:
+        aside.write_text("look_at_screen", encoding="utf-8")
+        time.sleep(0.3)
+    except OSError:
+        aside = None
     try:
         try:
             jarvis = _front_jarvis_window()
@@ -471,6 +478,11 @@ def tool_look_at_screen(question: str = "") -> str:
                 time.sleep(0.6)                                  # let the animation finish
         shot = ImageGrab.grab().convert("RGB")
     finally:
+        if aside:
+            try:
+                aside.unlink()
+            except OSError:
+                pass
         if jarvis:
             try:
                 if minimized:

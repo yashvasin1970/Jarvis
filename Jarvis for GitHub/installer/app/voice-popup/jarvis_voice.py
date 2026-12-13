@@ -49,6 +49,45 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 # Jarvis is installed (also from the setup kit for other PCs).
 ROOT = Path(__file__).resolve().parent.parent
 
+# Floating buddy (2026-12-11): a small character that floats over every app and uses this bar's
+# listening/chat/speaking (voice-popup\jarvis_buddy.py). If it can't load, the bar works as before.
+sys.path.insert(0, str(Path(__file__).resolve().parent))      # (pythonw -I leaves this folder out)
+try:
+    import jarvis_buddy as _buddy
+except Exception:  # noqa: BLE001
+    _buddy = None
+
+
+def buddy_quiet() -> bool:
+    """Quiet mode (buddy menu / buddy_settings tool): answers appear in a bubble, nothing is spoken."""
+    try:
+        return bool(_buddy and _buddy.quiet_mode())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# "explain ..." / "teach me ..." with the buddy on screen: always a lesson on the board (2026-12-11, the user:
+# "when he explains topics there should be small box and the robot should go and teach it ... on the screen
+# itself not in a separate browser"). The quick model sometimes just answered in words, so it is told.
+TEACH_RE = re.compile(r"^\s*(?:hey\s+)?(?:jarvis\W+)?(?:(?:can|could|would|will) you\s+|please\s+|now\s+|so\s+)*"
+                      r"(?:explain|teach me|teach|describe how|show me how|how does|how do|how did"
+                      r"|why does|why do|why is|why are)\b", re.I)
+
+
+def teach_request(text: str) -> bool:
+    try:
+        return bool(_buddy and _buddy.load_settings().get("on") and TEACH_RE.search(text or ""))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def buddy_voice() -> tuple[str, float | None]:
+    """The chosen buddy character's Kokoro voice ("" = Jarvis's normal voice) and speed."""
+    try:
+        return _buddy.voice_choice() if _buddy else ("", None)
+    except Exception:  # noqa: BLE001
+        return "", None
+
 
 def _setting(name: str, default: str = "") -> str:
     """A value from JARVIS-SETTINGS.txt in the Jarvis folder (NAME=value lines)."""
@@ -116,6 +155,13 @@ VOICE_HINT = (
     "diagnostics', 'why is my PC slow' or battery health, call system_diagnostics and say the verdict "
     "and only the one or two most important points. If the user asks you to check, fix, heal or "
     "restart YOURSELF (not the PC), call jarvis_self_check with action check, fix or restart. "
+    "When they ask you to explain or teach a topic ('explain ...', 'teach me ...', 'how does ... work', "
+    "'visually explain ...', 'explain this page/screen'), call visual_explain (about='screen' for what is "
+    "on their screen): a small lesson board appears on the screen and the robot buddy walks over and "
+    "teaches it. Never open a browser or make a web page for this. Then teach it out loud: the board's "
+    "steps in order, one or two short sentences each (this may be longer than your usual answer). To show or hide the floating buddy, change its character or size, or turn quiet mode "
+    "on or off, use buddy_settings. When they ask to make or create flash cards (without "
+    "giving the material), call screen_flashcards: the buddy reads their screen and writes them. "
     "For a 'morning briefing' "
     "or 'brief me', call morning_briefing and follow its instructions; keep the spoken "
     "briefing under about 120 words."
@@ -999,6 +1045,14 @@ class Popup:
         self.font_obj = tkfont.Font(root=self.root, family="Segoe UI Variable Text", size=12)
         self.line_h = self.font_obj.metrics("linespace")
         self.text_w = self.W - px(176)
+        # Compact bar for the floating buddy (2026-12-11, "make the pop up bar smaller and compact for
+        # the buddy"): while the buddy is on screen the bar opens small, right above it, without its
+        # own mini orb, and the buddy itself is the one that talks (no big speaking orb).
+        self.compact, self.left = False, px(68)
+        self._mouth_hid = False
+        self._normal_look = (self.W, self.H1, self.font, self.font_obj)
+        self._compact_look = (px(320), px(46), ("Segoe UI Variable Text", 10),
+                              tkfont.Font(root=self.root, family="Segoe UI Variable Text", size=10))
         self.lines, self.n_vis, self.hint = [self.text], 1, ""
         self.scroll_px = self.scroll_target = 0.0             # smooth scrolling, in pixels
         self._anim = None
@@ -1009,8 +1063,10 @@ class Popup:
             w.bind("<MouseWheel>", self._on_wheel)
         # The bar can be dragged anywhere (2026-11-08); double-click puts it back.
         self.anchor, self._drag = self._load_anchor(), None
+        self.anchor_override: tuple[int, int] | None = None   # set by the buddy: open next to it
         self._drag_bindings(self.canvas)
         self._layout()
+        self.buddy = _buddy.attach(self, actions, GoldOrb, AlphaWindow) if _buddy else None
         self.root.after(40, self._tick)
 
     # geometry ------------------------------------------------------------------
@@ -1060,7 +1116,8 @@ class Popup:
         c.delete("all")
         c.create_image(0, 0, image=self.bg, anchor="nw")
         oy = self.H // 2
-        self.orb_item = c.create_image(px(10), oy, image=self.frames[0][0], anchor="w")
+        self.orb_item = c.create_image(px(10), oy, image=self.frames[0][0], anchor="w",
+                                       state="hidden" if self.compact else "normal")
         # The text lives in its own small canvas (a "window" onto it) so it can glide
         # pixel by pixel and be clipped at the edges; its background is the matching
         # slice of the pill, so it looks seamless.
@@ -1068,38 +1125,40 @@ class Popup:
             self.view.destroy()
         vw, vh = self.text_w + px(6), n * lh
         self.view_h = vh
-        self.view_bg = ImageTk.PhotoImage(self.bg_pil.crop((px(68), top, px(68) + vw, top + vh)))
+        left = self.left
+        self.view_bg = ImageTk.PhotoImage(self.bg_pil.crop((left, top, left + vw, top + vh)))
         self.view = tk.Canvas(self.root, width=vw, height=vh, highlightthickness=0, bd=0,
                               bg="#%02x%02x%02x" % BG_BOTTOM)
         self.view.create_image(0, 0, image=self.view_bg, anchor="nw")
         self.text_item = self.view.create_text(0, 0, text="", anchor="nw", font=self.font, fill=TEXT_STATUS)
         self.view.bind("<MouseWheel>", self._on_wheel)
         self._drag_bindings(self.view)                # the text area moves the bar too
-        c.create_window(px(68), top, window=self.view, anchor="nw")
+        c.create_window(left, top, window=self.view, anchor="nw")
         self.track_item = self.thumb_item = self.hint_item = None
         if len(self.lines) > n:                       # scroll bar
-            x = self.W - px(102)
+            x = self.W - px(80 if self.compact else 102)
             self.track_item = c.create_rectangle(x, top + px(2), x + px(3), top + n * lh - px(2),
                                                  fill="#2A2A2D", outline="")
             self.thumb_item = c.create_rectangle(x, top, x + px(3), top, fill=ICON_ACTIVE, outline="")
         if self.input_on:
             y = top + n * lh
-            self.hint_item = c.create_text(px(68), y + px(1), text="", anchor="nw",
+            self.hint_item = c.create_text(left, y + px(1), text="", anchor="nw",
                                            font=("Segoe UI Variable Text", 9), fill=TEXT_DIM)
-            fw, fh = self.W - px(150), px(30)
+            fx = left - px(8)
+            fw, fh = self.W - px(70 if self.compact else 90) - fx, px(30)
             field = Image.new("RGBA", (fw * 3, fh * 3), (0, 0, 0, 0))
             ImageDraw.Draw(field).rounded_rectangle([0, 0, fw * 3 - 1, fh * 3 - 1], radius=fh * 3 // 2,
                                                     fill=FIELD_BG, outline=FIELD_LINE, width=3)
             self.field_img = ImageTk.PhotoImage(field.resize((fw, fh), Image.LANCZOS))
             ey = y + px(16) + px(17)
-            c.create_image(px(60), ey, image=self.field_img, anchor="w")
-            self.entry_item = c.create_window(px(72), ey, window=self.entry, anchor="w", width=fw - px(24))
-        self.mic_item = c.create_text(self.W - px(76), oy, text="\uE720", font=self.icon_font, fill=ICON)
+            c.create_image(fx, ey, image=self.field_img, anchor="w")
+            self.entry_item = c.create_window(left + px(4), ey, window=self.entry, anchor="w", width=fw - px(24))
+        self.mic_item = c.create_text(self.W - px(58 if self.compact else 76), oy, text="\uE720", font=self.icon_font, fill=ICON)
         r = px(9)
         stop = Image.new("RGBA", (r * 6, r * 6), (0, 0, 0, 0))
         ImageDraw.Draw(stop).rounded_rectangle([0, 0, r * 6 - 1, r * 6 - 1], radius=r * 2, fill=(236, 236, 238, 255))
         self.stop_img = ImageTk.PhotoImage(stop.resize((r * 2, r * 2), Image.LANCZOS))
-        self.stop_item = c.create_image(self.W - px(36), oy, image=self.stop_img)
+        self.stop_item = c.create_image(self.W - px(26 if self.compact else 36), oy, image=self.stop_img)
         for item in (self.mic_item,):
             c.tag_bind(item, "<Button-1>", lambda e: self.actions.put("mic"))
         c.tag_bind(self.stop_item, "<Button-1>", lambda e: self.actions.put("stop"))
@@ -1129,6 +1188,15 @@ class Popup:
             return None
 
     def _anchor(self) -> tuple[int, int]:
+        if getattr(self, "compact", False):
+            try:
+                a = self.buddy.bar_anchor()
+                if a:
+                    return a
+            except Exception:  # noqa: BLE001
+                pass
+        if getattr(self, "anchor_override", None):
+            return self.anchor_override
         if self.anchor:
             return self.anchor
         return self.root.winfo_screenwidth() // 2, self.root.winfo_screenheight() - self.px(84)
@@ -1147,6 +1215,9 @@ class Popup:
         return bool(cur) and cur[0] in (self.mic_item, self.stop_item)
 
     def _drag_start(self, e) -> None:  # noqa: ANN001
+        if self.compact:                     # the compact bar stays with the buddy (drag the buddy)
+            self._drag = None
+            return
         self._drag = None if self._on_button(e) else [e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y(), False]
 
     def _drag_move(self, e) -> None:  # noqa: ANN001
@@ -1242,10 +1313,41 @@ class Popup:
         self.auto = None                              # you're reading: stop following the voice
         self._scroll_to(self.scroll_target - e.delta / 120 * self.line_h * 1.5)
 
+    def _bar_hwnd(self) -> int:
+        return ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
+    def _robot_on(self) -> bool:
+        try:
+            return bool(self.buddy) and self.buddy.s.get("character") == "robot"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _buddy_on(self) -> bool:
+        try:
+            return bool(self.buddy and self.buddy.center())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _set_compact(self, on: bool) -> None:
+        if on == self.compact:
+            return
+        self.compact = on
+        self.W, self.H1, self.font, self.font_obj = self._compact_look if on else self._normal_look
+        self.left = self.px(18) if on else self.px(68)
+        self.MAX_LINES = 6 if on else Popup.MAX_LINES
+        self.line_h = self.font_obj.metrics("linespace")
+        self.text_w = self.W - self.left - self.px(86 if on else 108)
+        self.entry.config(font=("Segoe UI Variable Text", 10 if on else 11))
+        self.lines = self._wrap(self.text)
+        self.n_vis = min(len(self.lines), self.MAX_LINES)
+        self.scroll_px = self.scroll_target = 0.0
+        log.info("Bar: %s", "compact, next to the buddy" if on else "normal")
+
     def show(self) -> None:
         self.quiet = False
         if not self.visible:
             self.visible = True
+            self._set_compact(self._buddy_on())
             self._layout()
             self.root.deiconify()
             self.root.attributes("-topmost", True)
@@ -1273,6 +1375,14 @@ class Popup:
     def _orb_place(self) -> None:
         cx, bottom = self._anchor()                         # where the bar is (or was dragged to)
         self.orb_xy = self._clamp(cx - self.orb_px // 2, bottom - self.orb_px + self.px(16), self.orb_px, self.orb_px)
+        # With the floating buddy on screen, the speaking orb takes the buddy's place (the buddy
+        # hides meanwhile), so only one Jarvis shows (2026-12-11).
+        try:
+            c = self.buddy.center() if self.buddy else None
+        except Exception:  # noqa: BLE001
+            c = None
+        if c:
+            self.orb_xy = self._clamp(c[0] - self.orb_px // 2, c[1] - self.orb_px // 2, self.orb_px, self.orb_px)
         self.orb_win.geometry(f"{self.orb_px}x{self.orb_px}+{self.orb_xy[0]}+{self.orb_xy[1]}")
 
     def _orb_show(self) -> None:
@@ -1339,6 +1449,7 @@ class Popup:
                 ctypes.windll.user32.SetForegroundWindow(self.prev_fg)
                 self.prev_fg = 0
         self.quiet = False
+        self.anchor_override = None
 
     # typing box (Wispr Flow / keyboard) ----------------------------------------
     def set_input(self, on: bool) -> None:
@@ -1436,7 +1547,14 @@ class Popup:
         try:
             while True:
                 kind, value = self.q.get_nowait()
-                if kind == "show":
+                if self.buddy and kind in ("mode", "voice", "bubble", "hide", "progress"):
+                    try:
+                        self.buddy.on_ui(kind, value)
+                    except Exception:  # noqa: BLE001
+                        log.exception("Buddy update failed")
+                if kind == "bubble":
+                    pass
+                elif kind == "show":
                     self.show()
                 elif kind == "hide":
                     self.hide()
@@ -1462,7 +1580,21 @@ class Popup:
                     return
         except queue.Empty:
             pass
-        want_orb = self.visible and self.mode == "speaking"
+        want_orb = self.visible and self.mode == "speaking" and not self.compact   # compact: the buddy talks
+        # The robot buddy answers with its mouth, not a text bar (2026-12-11, the user: "when the robot
+        # is used let it answer with its mouth and not as a text bar"): the compact bar goes away while
+        # he speaks and comes back (without taking the keyboard) for listening/typing.
+        mouth = self.visible and self.compact and self.mode == "speaking" and self._robot_on()
+        # Hidden/shown natively (SW_HIDE / SW_SHOWNA) so bringing it back never takes the keyboard.
+        if mouth and not self._mouth_hid:
+            self._mouth_hid = True
+            ctypes.windll.user32.ShowWindow(self._bar_hwnd(), 0)
+        elif not mouth and self._mouth_hid:
+            self._mouth_hid = False
+            if self.visible and not self.quiet and not self.orb_on:
+                ctypes.windll.user32.ShowWindow(self._bar_hwnd(), 8)
+            else:
+                self.root.withdraw()                    # keep Tk's idea of the window in step
         if want_orb and self.orb_outro:                     # talking again during the outro
             self.orb_outro = False
             self.gold.start()                               # grow back in
@@ -1832,7 +1964,11 @@ class Voice(threading.Thread):
             self.say("text", (text, False))
             sd.play(chime(), 24000)
             time.sleep(0.5)
-            self.speak(text)
+            if buddy_quiet():                    # quiet mode: a speech bubble instead of his voice
+                self.say("bubble", text)
+                time.sleep(4)
+            else:
+                self.speak(text)
             time.sleep(1.5)
         finally:
             while not self.actions.empty():      # a "stop" here shouldn't end the next chat
@@ -2135,20 +2271,27 @@ class Voice(threading.Thread):
         return None
 
     def reply(self, text: str) -> bool:
+        asked_at = time.time()
         self.say("mode", "thinking")
         self.history.append({"role": "user", "content": text})
         watch = OperatorWatch(self)          # listens for "stop" if Jarvis takes over the screen
         watch.start()
         self._ack_until = 0.0
-        ack = threading.Timer(ACK_AFTER, self._say_ack) if ACK_AFTER > 0 else None
+        quiet = buddy_quiet()
+        ack = threading.Timer(ACK_AFTER, self._say_ack) if ACK_AFTER > 0 and not quiet else None
         if ack:
             ack.daemon = True
             ack.start()
         try:
             model = self.http.get("/v1/info").json().get("model", "")
+            msgs = [{"role": "system", "content": VOICE_HINT}] + self.history[-10:]
+            if teach_request(text):
+                msgs[-1] = {"role": "user", "content": text + "\n\n(This is a lesson: call visual_explain first so "
+                            "the board appears and the buddy teaches it, then teach it out loud step by step.)"}
+                log.info("Lesson request: teaching it on the board")
             r = self.http.post("/v1/chat/completions", json={
                 "model": model, "stream": False, "temperature": 0.5, "max_tokens": 600,
-                "messages": [{"role": "system", "content": VOICE_HINT}] + self.history[-10:],
+                "messages": msgs,
             })
             answer = r.json()["choices"][0]["message"]["content"].strip()
         except Exception as exc:  # noqa: BLE001
@@ -2162,20 +2305,51 @@ class Voice(threading.Thread):
             watch.done.set()
             watch.join(timeout=5)
             self.drain()
+        try:                                  # a lesson went up on the board: say its full step-by-step script
+            lesson = _buddy.LAST_LESSON if _buddy else {}
+            if teach_request(text):           # the board may still be a moment from appearing
+                wait_until = time.time() + 1.2
+                while lesson.get("t", 0) < asked_at - 1 and time.time() < wait_until:
+                    time.sleep(0.1)
+            if lesson.get("say") and lesson.get("t", 0) >= asked_at - 1 and len(lesson["say"]) > len(answer):
+                answer = lesson["say"]
+                lesson["say"] = ""
+        except Exception:  # noqa: BLE001
+            pass
         log.info("Reply: %s", answer)
         self.history.append({"role": "assistant", "content": answer})
         self.say("text", (readable(answer), False))
-        self.speak(speakable(answer))
+        if quiet or buddy_quiet():            # quiet mode (2026-12-11): a speech bubble, nothing spoken
+            self.say("bubble", readable(answer))
+        else:
+            self.speak(speakable(answer))
         return True
 
     def _synth(self, text: str):
-        wav = self.http.post("/v1/speech/synthesize", json={"text": text}).content
+        body = {"text": text}
+        voice, speed = buddy_voice()          # the floating buddy's character has its own voice
+        if voice:
+            body["voice_id"] = voice
+        if speed:
+            body["speed"] = speed
+        wav = self.http.post("/v1/speech/synthesize", json=body).content
         return sf.read(io.BytesIO(wav), dtype="float32")
+
+    @staticmethod
+    def _ack_files() -> list[Path]:
+        """Saved 'one moment' clips in the current character's voice (ack-0.wav = the normal voice,
+        ack-<voice>-0.wav for a buddy character's voice)."""
+        voice = buddy_voice()[0]
+        pat = re.compile(rf"ack-{re.escape(voice)}-\d+\.wav" if voice else r"ack-\d+\.wav")
+        try:
+            return sorted(f for f in ACK_DIR.glob("ack-*.wav") if pat.fullmatch(f.name))
+        except OSError:
+            return []
 
     def _say_ack(self) -> None:
         """'One moment, sir.' while a slow answer is worked out (only from a saved clip)."""
         try:
-            clips = sorted(ACK_DIR.glob("ack-*.wav"))
+            clips = self._ack_files()
             if not clips:
                 return
             data, sr = sf.read(str(random.choice(clips)), dtype="float32")
@@ -2189,10 +2363,16 @@ class Voice(threading.Thread):
         """Make the 'one moment' clips once, right after Jarvis has spoken (his voice is loaded)."""
         try:
             ACK_DIR.mkdir(exist_ok=True)
+            voice, speed = buddy_voice()
             for n, line in enumerate(ACK_LINES):
-                f = ACK_DIR / f"ack-{n}.wav"
+                f = ACK_DIR / (f"ack-{voice}-{n}.wav" if voice else f"ack-{n}.wav")
                 if not f.exists():
-                    f.write_bytes(self.http.post("/v1/speech/synthesize", json={"text": line}).content)
+                    body = {"text": line}
+                    if voice:
+                        body["voice_id"] = voice
+                    if speed:
+                        body["speed"] = speed
+                    f.write_bytes(self.http.post("/v1/speech/synthesize", json=body).content)
         except Exception as exc:  # noqa: BLE001
             log.warning("Couldn't save the 'one moment' clips: %s", exc)
 
@@ -2221,6 +2401,8 @@ class Voice(threading.Thread):
         k = None
         first = True
         stopped = False
+        total = max(1, sum(len(c) for c in chunks))
+        done, piece_i = 0, -1                  # how far into the reply he is (the buddy's lesson board follows)
         while not stopped:
             item = ready.get()
             if item is None:
@@ -2229,6 +2411,10 @@ class Voice(threading.Thread):
                 log.warning("Speech failed: %s", item)
                 break
             data, sr = item
+            piece_i += 1
+            if piece_i:
+                done += len(chunks[piece_i - 1])
+            piece_len = len(chunks[piece_i]) if piece_i < len(chunks) else 0
             sd.play(data, sr)
             start = time.time()
             end = start + len(data) / sr
@@ -2257,12 +2443,14 @@ class Voice(threading.Thread):
                 amp = float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
                 self.say("voice", min(1.0, amp * k))
                 self.say("level", 2 if amp * k > 0.24 else 1)
+                self.say("progress", min(1.0, (done + piece_len * (time.time() - start) / max(0.01, end - start))
+                                         / total))
                 time.sleep(0.05)
         cancel.set()
         self.say("voice", 0.0)
         self.say("level", 0)
         self.drain()                         # don't treat our own voice as the next request
-        if ACK_AFTER > 0 and not first and len(list(ACK_DIR.glob("ack-*.wav"))) < len(ACK_LINES):
+        if ACK_AFTER > 0 and not first and len(self._ack_files()) < len(ACK_LINES):
             threading.Thread(target=self._save_acks, daemon=True, name="ack-saver").start()
 
 

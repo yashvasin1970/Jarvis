@@ -64,6 +64,8 @@ models, so all you need is a free NVIDIA account.
 - **A butler's manners and a light sense of humour.** He can call you "sir" (just ask). Say "be serious" to switch the humour off.
 - **Heals himself:** restarted automatically if he stops answering or gets stuck while starting; a tool helper that stops starts again when next needed, and the voice bar comes back within a minute. Every repair is noted in `logs\self-heal.log`.
 - **A proper Windows app:** a Start-menu entry, an entry in *Settings › Apps › Installed apps* (with Uninstall), and an icon next to the clock (click to open; right-click for Command center, Restart, Stop). It starts by itself when you sign in to Windows. Its logo is Jarvis's own glowing core in blue HUD rings.
+- **A floating buddy** that hovers over every app: click it to talk or type (the voice bar opens next to it), drag it anywhere, and right-click for its size (normal, small, or tiny and following the mouse), its character (Jarvis orb, Little robot, Pip the sprite, Halo ring, each with its own voice), **quiet mode** (answers in a speech bubble, nothing spoken) and hide. It steps aside for full-screen apps and screenshots.
+- **Visual explanations:** "visually explain how a black hole works" or "visually explain this page" pops up a card beside the buddy with a picture or flow diagram and 3-5 short steps while Jarvis explains it aloud (the screen is only looked at, never saved).
 - **Same chats on every device:** chats are kept by Jarvis on your PC, so any browser that opens Jarvis (another PC, or your phone through a private network such as Tailscale) sees the same history, and new messages, renames and deletes show up everywhere within seconds.
 - **Faster voice on NVIDIA graphics cards:** if you have one, listening and speaking run on it automatically,
   and listening uses Whisper *large-v3-turbo* (far fewer mistakes with Indian-English accents than the
@@ -121,6 +123,12 @@ double-click **Install Jarvis** again — it carries on where it stopped.
 - **Voice bar:** say **"Hey Jarvis"**, or **hold Right Ctrl**, say your request and let go.
   Jarvis answers out loud; afterwards the screen stays clear, but for a few seconds you can
   just keep talking and the bar opens again as soon as you start.
+- **Lessons on screen:** "explain ..." or "teach me ..." puts a small lesson board on the screen; the robot walks over and teaches it step by step.
+- **Flash cards from your screen:** say "make flash cards" with your notes open; the buddy reads the screen and writes them.
+- **Floating buddy:** click it to talk (a compact voice bar opens just above it, and the buddy itself speaks), drag it to move it, right-click for size, character
+  (each has its own voice), quiet mode and hide. Or ask: "hide the buddy", "show my buddy",
+  "make the buddy a robot", "turn on quiet mode". The tray icon's menu can show/hide it too.
+  Settings are kept in `data\buddy.json`.
 - **Stop him talking:** click the orb (voice pop-up) or the Stop button (chat), or press **Esc**.
 - **Hands on the screen:** say **"Hey Jarvis, show me where …"** for an arrow, or **"take over my
   screen and …"** with every detail (names, amounts, text). While he's in control a soft frame

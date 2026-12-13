@@ -10,6 +10,7 @@ back if it closes. Plain Windows calls only (ctypes), no extra packages.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import subprocess
 import sys
@@ -105,8 +106,22 @@ NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_SHOWTIP = 1, 2, 4, 0x80
 MF_STRING, MF_SEPARATOR, MF_DEFAULT = 0, 0x800, 0x1000
 TPM_RIGHTBUTTON, TPM_BOTTOMALIGN = 0x2, 0x20
 
-MENU = [(1, "Open Jarvis"), (2, "Command center"), (0, None), (3, "Restart Jarvis"), (4, "Stop Jarvis"), (0, None),
-        (5, "How to use Jarvis"), (6, "Hide this icon")]
+MENU = [(1, "Open Jarvis"), (2, "Command center"), (7, "Show / hide floating buddy"), (0, None), (3, "Restart Jarvis"),
+        (4, "Stop Jarvis"), (0, None), (5, "How to use Jarvis"), (6, "Hide this icon")]
+BUDDY = Path(__file__).resolve().parent.parent / "data" / "buddy.json"   # the floating buddy (2026-12-11)
+
+
+def _toggle_buddy() -> None:
+    try:
+        data = json.loads(BUDDY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data["on"] = not data.get("on", True)
+    try:
+        BUDDY.parent.mkdir(parents=True, exist_ok=True)
+        BUDDY.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _control(action: str) -> None:
@@ -181,6 +196,8 @@ class Tray:
             _control("restart")
         elif cmd == 4:
             _control("stop")
+        elif cmd == 7:
+            _toggle_buddy()
         elif cmd == 5 and GUIDE.exists():
             os.startfile(str(GUIDE))  # noqa: S606
         elif cmd == 6:
