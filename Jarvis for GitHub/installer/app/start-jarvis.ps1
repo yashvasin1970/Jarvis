@@ -264,8 +264,21 @@ function Test-VoicePopupRunning {
 function Stop-JarvisServer($proc, [string] $why) {
     Write-HealLog $why
     Set-Status "$why Starting Jarvis again..."
-    & "$env:SystemRoot\System32\taskkill.exe" /F /T /PID $proc.Id 2>&1 | Out-Null
-    $proc.WaitForExit(15000) | Out-Null
+    # 2026-12-14: was "taskkill /T". Windows reuses process numbers, so taskkill /T also ended
+    # unrelated older programs whose (long gone) parent had the same number - it killed the
+    # self-upgrade guard and this script. Now only programs started after the server are ended.
+    try { Stop-JarvisTree $proc.Id $proc.StartTime } catch { }
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch { }
+    try { $proc.WaitForExit(15000) | Out-Null } catch { }
+}
+
+function Stop-JarvisTree([int] $parentId, [datetime] $since) {
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$parentId" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CreationDate -ge $since.AddSeconds(-1) })
+    foreach ($k in $kids) {
+        Stop-JarvisTree ([int]$k.ProcessId) $k.CreationDate
+        try { Stop-Process -Id $k.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
+    }
 }
 
 # --- Run the server; restart it if it crashes (max 5 quick crashes) -----------

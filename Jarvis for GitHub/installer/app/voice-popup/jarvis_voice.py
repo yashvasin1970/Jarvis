@@ -859,6 +859,13 @@ def speech_chunks(text: str) -> list[str]:
     return chunks or [text]
 
 
+LESSON_MARK = "\x01lesson\x01"      # the buddy's Explain button: a lesson made directly, no chat turn first
+
+
+class _Done(Exception):
+    """Leaves the try block early once the answer is in hand."""
+
+
 ACK_AFTER = float(_setting("VOICE_ACK", "4") or 4)
 ACK_LINES = ("One moment, sir.", "Just a moment, sir.", "Working on it, sir.")
 ACK_DIR = Path(__file__).resolve().parent / "cache"
@@ -1556,6 +1563,9 @@ class Popup:
                     pass
                 elif kind == "show":
                     self.show()
+                elif kind == "show_quiet":            # the buddy's own requests: no typing bar (2026-12-15)
+                    self.show()
+                    self._set_quiet(True)
                 elif kind == "hide":
                     self.hide()
                 elif kind == "text":
@@ -1806,6 +1816,14 @@ class Voice(threading.Thread):
         talk_since = None
         while True:
             act = self._poll_action()
+            ask = _buddy.take_ask() if _buddy else None   # the buddy's quick menu (2026-12-15)
+            if ask:
+                log.info("Buddy quick menu request")
+                self.converse(first_text=ask, bar=False)
+                self.wake.reset()
+                self.drain()
+                seg, cooldown = None, time.time() + 1.0
+                continue
             if act in ("mic", "hotkey"):              # mic button, or the Ctrl+Shift shortcut
                 if act == "hotkey" and app_in_front():
                     if not app_voice_busy():
@@ -2014,13 +2032,14 @@ class Voice(threading.Thread):
         except queue.Empty:
             return None
 
-    def converse(self, first_text: str | None = None, lead: list | None = None, talk: bool = False) -> None:
+    def converse(self, first_text: str | None = None, lead: list | None = None, talk: bool = False,
+                 bar: bool = True) -> None:
         """Show the bar and talk until silence. first_text = request already heard;
         lead = audio from just before the wake (may hold the request's start);
         talk = started by holding the talk key (record while it's held)."""
         self.busy = True
         try:
-            self._converse(first_text, lead, talk)
+            self._converse(first_text, lead, talk, bar)
         except Exception:  # noqa: BLE001 - never let one bad turn stop the wake word
             log.exception("Conversation failed; back to listening for 'Jarvis'")
             self.say("input", False)
@@ -2034,10 +2053,13 @@ class Voice(threading.Thread):
                 except queue.Empty:
                     break
 
-    def _converse(self, first_text: str | None, lead: list | None, talk: bool = False) -> None:
+    def _converse(self, first_text: str | None, lead: list | None, talk: bool = False, bar: bool = True) -> None:
         if time.time() - self.last_active > 180:
             self.history = []
-        self.say("show")
+        # bar=False: a request from the buddy (Explain button, quick menu, a dropped file). The typing bar stays
+        # closed - the buddy shows he's thinking and then answers - and it ends after the answer (no follow-up
+        # listening), so no text box is left on screen (2026-12-15, "the text box is still there").
+        self.say("show" if bar else "show_quiet")
         if not talk:                              # (a chime would be recorded while talking)
             sd.play(chime(), 24000)
         first = True
@@ -2056,7 +2078,7 @@ class Voice(threading.Thread):
                 self.say("text", ("Okay.", False))
                 time.sleep(0.8)
                 break
-            if not self.reply(text):
+            if not self.reply(text) or not bar:
                 break
             first = False
         self.say("mode", "idle")
@@ -2109,6 +2131,10 @@ class Voice(threading.Thread):
             if isinstance(act, tuple) and act[0] == "typed":
                 self.say("quiet", False)
                 return self._use_typed(act[1])
+            ask = _buddy.take_ask() if (_buddy and not got_speech) else None   # buddy quick menu
+            if ask:
+                self.say("quiet", False)
+                return self._use_typed(ask)
             if (isinstance(act, tuple) and act[0] == "typing") or keys_down(self.ptt):
                 self.say("quiet", False)
                 return self._wait_for_wispr(typing=isinstance(act, tuple))
@@ -2273,6 +2299,11 @@ class Voice(threading.Thread):
     def reply(self, text: str) -> bool:
         asked_at = time.time()
         self.say("mode", "thinking")
+        lesson_topic = None                   # the buddy's Explain button: make the lesson card directly (2026-12-15)
+        if text.startswith(LESSON_MARK):
+            lesson_topic = text[len(LESSON_MARK):]
+            text = "Explain " + (lesson_topic if len(lesson_topic) < 80 else "what I highlighted")
+            self.say("text", (text, False))
         self.history.append({"role": "user", "content": text})
         watch = OperatorWatch(self)          # listens for "stop" if Jarvis takes over the screen
         watch.start()
@@ -2283,6 +2314,13 @@ class Voice(threading.Thread):
             ack.daemon = True
             ack.start()
         try:
+            if lesson_topic is not None:
+                r = self.http.post("/v1/buddy/lesson", json={"topic": lesson_topic}).json()
+                if not r.get("ok"):
+                    raise RuntimeError(r.get("error") or "no lesson")
+                answer = str(r.get("say") or "").strip() or "Here it is on the board."
+                log.info("Lesson made directly in %.1f s", time.time() - asked_at)
+                raise _Done
             model = self.http.get("/v1/info").json().get("model", "")
             msgs = [{"role": "system", "content": VOICE_HINT}] + self.history[-10:]
             if teach_request(text):
@@ -2294,6 +2332,8 @@ class Voice(threading.Thread):
                 "messages": msgs,
             })
             answer = r.json()["choices"][0]["message"]["content"].strip()
+        except _Done:
+            pass
         except Exception as exc:  # noqa: BLE001
             log.warning("Chat failed: %s", exc)
             self.say("text", ("Sorry, Jarvis didn't answer. Is it running?", False))
