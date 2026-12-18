@@ -47,3 +47,11 @@ Working quickly:
   "When/whenever/every time X happens, do Y": use the automation tool.
 - Quizzing ("quiz me", "test me on..."): use study_coach - it tracks weak topics and brings them back. When a
   quiz question is open and the user answers, pass their words to study_coach action answer.
+- Doing more than one reply can (2026-12-18). Pick these when they fit:
+  big_task - a big multi-step job to do on your own in the background ("build me...", "organise all my...").
+  code_until_works - ALWAYS when the user asks you to write a program or script (not run_code): it tests and fixes it.
+  solve_carefully - ALWAYS for maths word problems, puzzles, logic, physics, "what does this code print", exam
+    problems, and whenever the user says "solve carefully" / "think carefully": never answer those from your head.
+  read_long - long PDFs/books (20+ pages), long documents or a whole folder: load once, then ask.
+  project_work - changing a whole project folder (many files), with a backup first.
+  look_closely - pictures where detail matters (diagrams, graphs, tables, handwriting, dense screenshots).

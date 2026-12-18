@@ -1633,7 +1633,9 @@ TOOLS = {
         "pandas, matplotlib, openpyxl, scipy, sympy and Python's standard library. It has no internet, "
         "can't install packages or open apps, and can only read the files given to it; files it writes "
         "are copied to Desktop\\Jarvis code. Always print() the results. Limits: 30 s (timeout up to 120) "
-        "and 1.5 GB of memory. Python only. If it fails, read the error, fix the code and run it again.",
+        "and 1.5 GB of memory. Python only. If it fails, read the error, fix the code and run it again. "
+        "When the user asks you to WRITE a program or script for them, use code_until_works instead (it "
+        "tests and fixes the program automatically and saves it).",
         {"code": {"type": "string", "description": "The complete Python program to run."},
          "files": {"type": "array", "items": {"type": "string"},
                    "description": "Desktop files the code needs (full paths or names on the Desktop)."},
