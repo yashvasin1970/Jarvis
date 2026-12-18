@@ -831,6 +831,8 @@ def keys_label(keys: list[int]) -> str:
 
 
 def speakable(text: str) -> str:
+    # 2026-12-17: answers end with a "Sources:" list of links - shown in the chat, not read aloud
+    text = re.split(r"\n\s*[*_#]*\s*Sources?\s*[*_]*\s*:", text, maxsplit=1, flags=re.I)[0]
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
     text = re.sub(r"https?://\S+", "a link", text)
     text = re.sub(r"[*_`#>|]+", "", text)

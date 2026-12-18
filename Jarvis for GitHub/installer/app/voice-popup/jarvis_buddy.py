@@ -3069,6 +3069,12 @@ class Buddy:
                 fact = learned_fact(day)
                 if fact:
                     self._nudge_once(f"til:{day}", f"Today I learned · {fact[0]}", fact[1][:260])
+            try:                                        # 2026-12-17: the study coach's daily reminder
+                sn = json.loads((ROOT / "data" / "study" / "nudge.json").read_text(encoding="utf-8"))
+                if sn.get("day") == day and sn.get("text"):
+                    self._nudge_once(f"study:{day}", "Study time", str(sn["text"])[:300])
+            except (OSError, ValueError):
+                pass
             try:                                        # 2026-12-17: today's idea to improve Jarvis (memory map)
                 idea = json.loads((ROOT / "data" / "buddy-idea.json").read_text(encoding="utf-8"))
                 if idea.get("status") == "new" and str(idea.get("id", ""))[:10] == day:
