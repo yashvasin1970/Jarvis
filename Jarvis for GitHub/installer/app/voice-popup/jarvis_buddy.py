@@ -228,13 +228,19 @@ class SelectionReader:
             try:
                 # 1) the focused text box; 2) the page or document under the mouse (a double-click on a web page
                 # doesn't move the focus there, so the focused box may be a search bar with nothing selected)
-                text = selection_of(uia.GetFocusedElement(), 6) or ""
+                try:                                      # some apps don't report their focus (COMError): skip to 2)
+                    text = selection_of(uia.GetFocusedElement(), 6) or ""
+                except Exception:  # noqa: BLE001
+                    text = ""
                 if not text and len(xy) >= 2:
                     try:
                         el = uia.ElementFromPoint(UIA.tagPOINT(int(xy[0]), int(xy[1])))
                     except Exception:  # noqa: BLE001
                         el = None
-                    text = selection_of(el, 30) or ""
+                    try:
+                        text = selection_of(el, 30) or ""
+                    except Exception:  # noqa: BLE001
+                        text = ""
                 if not text:
                     log.info("Highlight: no selected text found")
             except Exception:  # noqa: BLE001
