@@ -935,12 +935,29 @@ def tool_read_webpage(url: str) -> str:
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                                                                  "AppleWebKit/537.36 Chrome/130 Safari/537.36"})
-        with urllib.request.urlopen(req, timeout=30) as r:
+        if re.search(r"^https?://([\w-]+\.)*(wikipedia|wikimedia|wiktionary|wikibooks|wikiversity)\.org/", url, re.I):
+            # Wikipedia's rules ask programs to say what they are (it refuses ones that pose as a browser)
+            req.add_header("User-Agent", "JarvisAssistant/1.0 (personal desktop assistant; reads one page at a time)")
+        try:
+            r = urllib.request.urlopen(req, timeout=30)
+        except urllib.error.URLError as exc:
+            if "HANDSHAKE" not in str(exc).upper():
+                raise
+            import ssl                          # 2026-12-23: older sites need older ciphers (certificates still checked)
+
+            ctx = ssl.create_default_context()
+            ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
+            r = urllib.request.urlopen(req, timeout=30, context=ctx)
+        with r:
             raw = r.read(6_000_000)
             charset = r.headers.get_content_charset() or "utf-8"
         html_text = raw.decode(charset, "replace")
     except Exception as exc:  # noqa: BLE001
-        return f"Couldn't open that page ({exc.__class__.__name__}: {exc})."
+        code = getattr(exc, "code", 0)
+        why = {401: "it needs a login", 403: "the site doesn't let programs read it", 404: "the page doesn't exist",
+               410: "the page was removed", 429: "the site is busy"}.get(code, f"{exc.__class__.__name__}: {exc}")
+        return (f"Couldn't open that page: {why}. Don't try this address again. Use web_search for the same subject and "
+                "answer from another source, or offer to open the page in the user's browser.")
     text = trafilatura.extract(html_text, url=url, include_comments=False, include_tables=True,
                                favor_recall=True) or ""
     meta = trafilatura.extract_metadata(html_text, default_url=url)
