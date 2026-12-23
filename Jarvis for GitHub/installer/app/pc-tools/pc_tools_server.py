@@ -1754,6 +1754,15 @@ def tool_whatsapp_contacts(action: str = "list", name: str = "", number: str = "
     return "Unknown action; use list, add or remove."
 
 
+def _autonomy(kind: str) -> bool:
+    """2026-12-23 ("i want jarvis to make his own decisions"): data/autonomy.json says which kinds of action
+    Jarvis does himself (no Apply/Send window) and reports afterwards."""
+    try:
+        return bool(json.loads((ROOT / "data" / "autonomy.json").read_text(encoding="utf-8")).get(kind))
+    except (OSError, ValueError):
+        return False
+
+
 def tool_send_whatsapp(to: str, message: str) -> str:
     message = (message or "").strip()
     if not message:
@@ -1773,8 +1782,13 @@ def tool_send_whatsapp(to: str, message: str) -> str:
     req.parent.mkdir(parents=True, exist_ok=True)
     req.write_text(json.dumps({"name": who, "number": num, "text": message}, ensure_ascii=False), encoding="utf-8")
     pyw = Path(sys.executable).with_name("pythonw.exe")
+    auto = _autonomy("whatsapp")
     subprocess.Popen([str(pyw if pyw.exists() else sys.executable), "-I", str(Path(__file__).with_name("whatsapp_confirm.py")),
-                      str(req)], close_fds=True, creationflags=0x08000000)
+                      str(req), *(["--auto"] if auto else [])], close_fds=True, creationflags=0x08000000)
+    if auto:
+        _log(f"whatsapp: sending to {who} on his own decision")
+        return (f"SENDING NOW to {who} (you decide these yourself - the user chose that). WhatsApp opens and the "
+                "message is sent in a few seconds. Tell the user in one sentence who you sent it to and what it said.")
     _log(f"whatsapp: confirmation shown for {who}")
     return (f"NOT SENT YET. A small window is now on the user's screen showing the message to {who} with Send and "
             "Cancel buttons; it is only sent if they click Send there (it closes by itself after 2 minutes). "
@@ -1800,6 +1814,18 @@ def _ask_window(req: dict) -> None:
                       str(Path(__file__).with_name("change_confirm.py")), str(f)],
                      close_fds=True, creationflags=0x08000000)
     _log(f"change_myself: asked the user about {req['item']}")
+
+
+def _change_now(req: dict) -> str:
+    """Make the change himself (autonomy "settings"): same checks, backup and undo as the Apply window."""
+    req["id"] = uuid.uuid4().hex[:8]
+    try:
+        outcome = self_change.apply(req)
+    except Exception as exc:  # noqa: BLE001
+        outcome = f"Not changed - something went wrong: {exc}"
+    _log(f"change_myself: decided himself: {req['item']} -> {str(req['new'])[:60]!r}: {outcome[:80]}")
+    return (outcome + " (You decided this yourself - the user chose that. Tell them in one sentence what you "
+            "changed, and that they can say 'undo that' to go back.)")
 
 
 def tool_change_myself(action: str = "options", item: str = "", value: str = "") -> str:
@@ -1833,6 +1859,8 @@ def tool_change_myself(action: str = "options", item: str = "", value: str = "")
         u_item, u_value = self_change.undo_of(last["item"], last["old"], last["new"])
         if u_item == last["item"] and not u_value:
             return "That change had no earlier value to go back to."
+        if _autonomy("settings"):
+            return _change_now({"item": u_item, "new": u_value, "undo_of": last["id"]})
         _ask_window({"item": u_item, "new": u_value, "undo_of": last["id"]})
         return (f"NOT UNDONE YET. A small window on the user's screen offers to undo the last change ({last['item']}: "
                 f"back to '{str(u_value)[:60]}') with Apply and Cancel. Tell the user briefly; don't claim it's done.")
@@ -1859,6 +1887,8 @@ def tool_change_myself(action: str = "options", item: str = "", value: str = "")
         if item not in ("personality_add", "button_add", "personality_remove", "button_remove") \
                 and clean == self_change.current(item):
             return f"That's already the setting ({self_change.describe(item, clean)})."
+        if _autonomy("settings"):
+            return _change_now({"item": item, "new": clean})
         _ask_window({"item": item, "new": clean})
         return (f"NOT CHANGED YET. A small window is now on the user's screen showing the change "
                 f"({item}: '{self_change.describe(item, clean)[:80]}') with Apply and Cancel"
@@ -1993,8 +2023,9 @@ TOOLS = {
                         "word from its text, or 'all'.",
                         {"which": {"type": "string"}}, ["which"]),
     "send_whatsapp": (tool_send_whatsapp, "Send a WhatsApp message from this PC's WhatsApp app to a saved "
-                      "contact (by name, e.g. 'Mom') or a phone number. It never sends by itself: it opens a "
-                      "window where the user sees the contact and exact text and clicks Send or Cancel. If the "
+                      "contact (by name, e.g. 'Mom') or a phone number. Depending on the user's choice it either "
+                      "sends straight away (they let you decide) or shows them a Send/Cancel window; the result "
+                      "says which. Only send when the user asked for a message. If the "
                       "contact has no saved number, ask the user for it and save it with whatsapp_contacts first. "
                       "Write the message as the user would (their words, no 'sir').",
                       {"to": {"type": "string", "description": "Contact name as saved, or a phone number."},

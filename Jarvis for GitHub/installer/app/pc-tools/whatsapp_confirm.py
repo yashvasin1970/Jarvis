@@ -199,6 +199,10 @@ def main() -> None:
             path.unlink()
         except OSError:
             pass
+    if "--auto" in sys.argv[2:]:                 # 2026-12-23: the user lets Jarvis send these himself
+        log(f"sending on Jarvis's own decision to {req.get('name')}")
+        deliver(req["name"], req["number"], req["text"])
+        return
     log(f"asking the user about a message to {req.get('name')}")
     show(req)
 
