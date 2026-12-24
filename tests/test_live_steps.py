@@ -60,6 +60,11 @@ class LiveSteps(unittest.TestCase):
                                                  {"text": "Write", "tools": []}]
         assert ap.clean({"steps": []}, set()) == [] == ap.clean([1], set()) == ap.clean({"steps": [{"text": "Only", "tools": []}]}, set())
 
+    def test_greetings_get_no_list(self):
+        for q in ("hello, how are you today my friend?", "Good morning Jarvis, thank you so much sir"):
+            assert not ap.worth_planning(q), q
+        assert ap.worth_planning("hey Jarvis, compare the weather in Ooty and Munnar")
+
     def test_working_something_out_is_not_called_writing(self):
         raw = {"steps": [{"text": "Calculate the time", "tools": []}, {"text": "Calculate the distance", "tools": []}]}
         assert [s["text"] for s in ap.clean(raw, set())] == ["Calculate the time", ap.WRITE]

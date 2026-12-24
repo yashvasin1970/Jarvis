@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ctypes
 import hmac
+import json
 import os
 import re
 import socket
@@ -24,7 +25,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 router = APIRouter(prefix="/v1/lite", tags=["lite"])
 
@@ -223,8 +224,52 @@ _CALL_NOTE = ("You are on a live PHONE CALL with the user right now; every word 
               "ask briefly if it is really unclear. Give a long answer only if they ask for the detail.")
 
 
+def _cards_since(started: float) -> list[dict]:
+    """Flashcards made just now -> "Study now" on the phone."""
+    return [{"type": "cards", "title": d["title"], "cards": d["cards"], "pc": d["id"]} for d in _decks() if d["made"] >= started][:3]
+
+
+CHECK = "Double-check the answer"         # as in answer_plan.py
+
+
+def _sse(name: str, data: dict) -> str:
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _with_steps(lines, started: float):
+    """2026-12-24, "add the checklist to the phone app too": the PC's own answer stream (*lines*) turned into what the
+    phone needs: `steps` each time the list changes, then one `done` (or `failed`: the phone's cloud Jarvis answers)."""
+    reply, event, failed = "", "", False
+    try:
+        async for line in lines:
+            if line.startswith("event: "):
+                event = line[7:].strip()
+            elif not line:
+                event = ""
+            elif line.startswith("data: ") and line != "data: [DONE]":
+                data = json.loads(line[6:])
+                if event == "steps":
+                    yield _sse("steps", data)
+                    if reply.strip() and data["steps"] and data["steps"][-1]["text"] == CHECK and data["steps"][-1]["status"] == "active":
+                        yield _sse("draft", {"reply": reply.strip()})     # the check can take a while: show the answer already
+                elif event == "content_reset":
+                    reply = ""
+                elif not event:
+                    choice = (data.get("choices") or [{}])[0]
+                    text = (choice.get("delta") or {}).get("content") or ""
+                    failed = failed or bool(text and choice.get("finish_reason"))   # that is how an error arrives
+                    reply += text
+    except Exception as exc:  # noqa: BLE001
+        yield _sse("failed", {"detail": f"PC Jarvis didn't answer ({type(exc).__name__})"})
+        return
+    if failed or not reply.strip():
+        yield _sse("failed", {"detail": "PC Jarvis gave no answer"})
+        return
+    yield _sse("done", {"ok": True, "reply": reply.strip(), "used": ["pc"], "actions": _cards_since(started)})
+
+
 @router.post("/chat")
-async def chat(request: Request) -> dict:
+async def chat(request: Request):
     _check(request)
     body = await request.json()
     msgs = []
@@ -247,19 +292,26 @@ async def chat(request: Request) -> dict:
 
     port = request.url.port or 8000
     started = time.time() * 1000 - 2000
+    url = f"http://127.0.0.1:{port}/v1/chat/completions"
+    if body.get("steps") and not body.get("call"):
+        async def lines():
+            async with httpx.AsyncClient(timeout=300) as client:
+                async with client.stream("POST", url, json={"model": model, "messages": msgs, "stream": True, "live_steps": True}) as r:
+                    r.raise_for_status()
+                    async for line in r.aiter_lines():
+                        yield line
+        return StreamingResponse(_with_steps(lines(), started), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
     try:
         async with httpx.AsyncClient(timeout=300) as client:
-            r = await client.post(f"http://127.0.0.1:{port}/v1/chat/completions",
-                                  json={"model": model, "messages": msgs, "stream": False})
+            r = await client.post(url, json={"model": model, "messages": msgs, "stream": False})
         r.raise_for_status()
         reply = (r.json()["choices"][0]["message"].get("content") or "").strip()
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"PC Jarvis didn't answer ({type(exc).__name__})")
     if not reply:
         raise HTTPException(status_code=502, detail="PC Jarvis gave an empty answer")
-    actions = [{"type": "cards", "title": d["title"], "cards": d["cards"], "pc": d["id"]}
-               for d in _decks() if d["made"] >= started][:3]     # flashcards made just now -> "Study now" on the phone
-    return {"ok": True, "reply": reply, "used": ["pc"], "actions": actions}
+    return {"ok": True, "reply": reply, "used": ["pc"], "actions": _cards_since(started)}
 
 
 # --- Flash cards on the phone (2026-12-09): the decks Jarvis made on the PC (JARVIS\Study) ------

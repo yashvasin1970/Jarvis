@@ -27,6 +27,8 @@ HIDDEN = {"calculator", "think"}                          # small helpers: that 
 WORK = re.compile(r"(calculate|compute|check|find|search|solve|work out|compare|verify|test|run|look|analy[sz]e|determine)\b", re.I)  # not writing
 WRITE, CHECK = "Write the answer", "Double-check the answer"
 
+GREETING = re.compile(r"\b(hi|hello|hey|yo|good (morning|afternoon|evening|night)|how are you( doing| feeling)?( today)?|jarvis|sir|my friend|buddy|thanks|thank you|so much|very much)\b", re.I)   # just being polite: no list for that
+
 PROMPT = (
     "You name the steps an assistant is about to take for the user's message, for a small on-screen checklist. You don't answer the message.\n"
     'Reply with JSON only: {"steps": [{"text": "...", "tools": ["tool_name"]}]}\n'
@@ -55,8 +57,8 @@ def _bare(question: str) -> str:
 
 
 def worth_planning(question: str) -> bool:
-    q = _bare(question)
-    return not OFF.exists() and (len(q.split()) >= 5 or bool(re.search(r"\d.*[=+*/^-]|\b(solve|fix|make|build|plan|research|explain|prove)\b", q, re.I)))
+    q = GREETING.sub(" ", _bare(question))
+    return not OFF.exists() and (len(re.findall(r"\w+", q)) >= 5 or bool(re.search(r"\d.*[=+*/^-]|\b(solve|fix|make|build|plan|research|explain|prove)\b", q, re.I)))
 
 
 def clean(raw: Any, tools: set[str]) -> list[dict]:

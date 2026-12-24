@@ -2,6 +2,15 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.24.4] - 2026-12-24
+
+### Added
+- **The checklist on the phone too.** The PC sends its steps to the phone app while it works (`/v1/lite/chat` with
+  `steps: true`), and an answer that is being double-checked is shown right away. Older phone apps keep working.
+
+### Fixed
+- A longer greeting ("hello, how are you today my friend?") no longer gets a list of steps.
+
 ## [2026.12.24.3]
 
 ### Added
