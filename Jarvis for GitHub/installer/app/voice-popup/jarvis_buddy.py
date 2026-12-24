@@ -3392,6 +3392,11 @@ class Buddy:
         if key != getattr(self, "_learn_key", None):
             self._learn_key, self._learn_since = key, now
             return
+        shell = exe in ("explorer.exe", "searchhost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe")
+        if now - self._learn_since >= 3 and not shell and not title.startswith("Jarvis") \
+                and (key != getattr(self, "_now_key", None) or now - getattr(self, "_now_t", 0) > 300):
+            self._now_key, self._now_t = key, now             # (2026-12-24: so "what does this mean?" works)
+            self._send_now(exe, title)
         done = getattr(self, "_learn_done", None)
         if done is None:
             done = self._learn_done = {}
@@ -3409,6 +3414,21 @@ class Buddy:
             self._finder = ScreenFinder()
         self._learn_meta = {"app": exe.replace(".exe", ""), "title": title}
         self._finder.jobs.put(("read:" + str(int(now)), int(h), None))
+
+    def _send_now(self, exe: str, title: str) -> None:
+        """Tell Jarvis which window is in front; for a private one, only that there is nothing to know."""
+        private = exe in self.PRIVATE_EXE or bool(self.PRIVATE_RE.search(title))
+        meta = {"private": True} if private else {"app": exe.replace(".exe", ""), "title": title}
+
+        def run() -> None:
+            try:
+                import urllib.request as _u
+                _u.urlopen(_u.Request("http://127.0.0.1:8000/v1/memory/screen-now", json.dumps(meta).encode(),
+                                      {"Content-Type": "application/json"}), timeout=10).read()
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=run, daemon=True, name="buddy-now").start()
 
     def _learn_send(self, res: dict) -> None:
         text = str(res.get("text") or "")
