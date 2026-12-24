@@ -2,6 +2,14 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.24.3]
+
+### Added
+- **Live steps:** while Jarvis works on a problem, a checklist under his answer shows what he is doing now, what is done
+  and what comes next. The ticks follow what really happens, and the list goes away when the answer is ready. Small talk
+  and quick actions get no list. Off switch: create `data/live-steps-off.txt`.
+- Plain-language names for every tool ("Making the study plan" instead of "Using make study plan").
+
 ## [2026.12.24.2]
 
 ### Changed

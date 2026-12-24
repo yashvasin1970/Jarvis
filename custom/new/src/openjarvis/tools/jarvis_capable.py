@@ -33,6 +33,7 @@ from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.server.answer_plan import note
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -388,6 +389,7 @@ class CodeUntilWorksTool(BaseTool):
         is_c = lang == "c" or (not lang and bool(C_TASK.search(task + " " + str(p.get("code") or ""))))
         stdin = str(p.get("stdin") or "")
         fence = "c" if is_c else "python"
+        note("Write the program")
         code = str(p.get("code") or "").strip() or _code_block(_ask(
             QWEN, CODE_PROMPT_C if is_c else CODE_PROMPT, task + (f"\n\nINPUT:\n{stdin}" if stdin else ""),
             6000, 0.2))
@@ -395,6 +397,7 @@ class CodeUntilWorksTool(BaseTool):
             from openjarvis.tools.jarvis_extras import run_c
         history, out, ok = [], "", False
         for rnd in range(1, 7):
+            note("Run and test it" if rnd == 1 else f"Test it again (round {rnd})")
             r = run_c(code, stdin) if is_c else _run_python(code, 60)
             out = _result_text(r)
             if "error" in r and "No code" not in r["error"]:
@@ -410,6 +413,7 @@ class CodeUntilWorksTool(BaseTool):
             history.append(f"round {rnd}: {'works' if ok else (problem or out.splitlines()[0])}")
             if ok:
                 break
+            note("Fix what went wrong")
             code = _code_block(_ask(QWEN if rnd % 2 else SUPER, FIX_PROMPT_C if is_c else FIX_PROMPT,
                                     f"TASK: {task}\n\nPROGRAM:\n```{fence}\n{code}\n```\n\nRESULT:\n{out}\n\n"
                                     + (f"PROBLEM: {problem}" if problem else ""), 6000, 0.2))
@@ -463,6 +467,7 @@ class SolveCarefullyTool(BaseTool):
         t0 = time.time()
         runs = [(QWEN, 0.2), (SUPER, 0.3), (QWEN, 0.7)]
         sols: list[str] = []
+        note("Solve it three separate ways")
         with cf.ThreadPoolExecutor(3) as ex:
             futs = [ex.submit(_ask, m, SOLVER, prob, 6000, temp) for m, temp in runs]
             for f in futs:
@@ -474,6 +479,7 @@ class SolveCarefullyTool(BaseTool):
             return _result("solve_carefully", "The solvers didn't answer just now - try again in a moment.", False)
         finals = [(re.findall(r"FINAL ANSWER:\s*(.+)", s) or ["?"])[-1].strip() for s in sols]
         panel = "\n\n".join(f"[Solver {i + 1}]\n{s[-3500:]}" for i, s in enumerate(sols))
+        note("Compare the solutions")
         answer = _ask(QWEN, JUDGE, f"PROBLEM:\n{prob}\n\n{panel}", 6000, 0.1)
         check = ""
         code = re.findall(r"```python\n(.*?)```", answer, re.S)

@@ -3,8 +3,8 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 66, in [`new/`](new)
-- **Changed upstream files:** 72, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
+- **New files:** 69, in [`new/`](new)
+- **Changed upstream files:** 74, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
 These are copies for reading. The installer uses `installer/source/jarvis-source.zip`.
@@ -27,6 +27,8 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`ChatHeader.tsx`](new/frontend/src/components/Chat/ChatHeader.tsx) | Top bar of the chat |
 | [`CommandStrip.tsx`](new/frontend/src/components/Chat/CommandStrip.tsx) | Command center strip on the home screen |
 | [`HomeHud.tsx`](new/frontend/src/components/Chat/HomeHud.tsx) | Home screen in the command-center look |
+| [`LiveSteps.test.tsx`](new/frontend/src/components/Chat/LiveSteps.test.tsx) |  |
+| [`LiveSteps.tsx`](new/frontend/src/components/Chat/LiveSteps.tsx) |  |
 | [`QuickButtons.tsx`](new/frontend/src/components/Chat/QuickButtons.tsx) | The quick buttons, which Jarvis can change on request |
 | [`SpeakingOrb.tsx`](new/frontend/src/components/Chat/SpeakingOrb.tsx) | The orb that moves while Jarvis speaks |
 | [`VisionIcons.tsx`](new/frontend/src/components/Chat/VisionIcons.tsx) | Icons for the screen and picture buttons |
@@ -67,6 +69,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | File | What it does |
 |---|---|
 | [`answer_check.py`](new/src/openjarvis/server/answer_check.py) | Double-check hard answers with a second, different AI model. |
+| [`answer_plan.py`](new/src/openjarvis/server/answer_plan.py) | The live list of steps under an answer while Jarvis works on it. |
 | [`apps_page.html`](new/src/openjarvis/server/apps_page.html) | The page with mini apps Jarvis made |
 | [`attachments_router.py`](new/src/openjarvis/server/attachments_router.py) | Files added to a chat |
 | [`chat_context.py`](new/src/openjarvis/server/chat_context.py) | Two kinds of context for each chat message. |
@@ -143,6 +146,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `frontend/src/components/setup/SourceConnectFlow.tsx`
 - `frontend/src/index.css`
 - `frontend/src/lib/api.ts`
+- `frontend/src/lib/sse.ts`
 - `frontend/src/lib/store.ts`
 - `frontend/src/lib/tts.ts`
 - `frontend/src/main.tsx`
@@ -182,6 +186,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `src/openjarvis/server/app.py`
 - `src/openjarvis/server/connectors_router.py`
 - `src/openjarvis/server/daemon.py`
+- `src/openjarvis/server/models.py`
 - `src/openjarvis/server/routes.py`
 - `src/openjarvis/speech/faster_whisper.py`
 - `src/openjarvis/speech/kokoro_tts.py`

@@ -196,3 +196,20 @@
 }
 .prose code, .prose pre, .code-block-wrapper { font-variant-ligatures: none; }
 .code-block-wrapper { border: 1px solid var(--color-border); border-radius: 14px !important; }
+
+/* The steps he is taking, under the answer while he works */
+.live-steps {
+  list-style: none; margin: 14px 0 4px; padding: 14px 18px; display: grid; gap: 13px;
+  border: 1px solid var(--color-border); border-radius: 16px; background: var(--jv-soft);
+  font-size: 15px; line-height: 1.35;
+}
+.live-steps li { display: flex; align-items: flex-start; gap: 12px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+.live-steps svg { flex: none; margin-top: 1px; }
+.live-steps .is-part { margin-left: 30px; font-size: 14px; gap: 10px; }
+.live-steps .is-active { color: var(--color-text); }
+.live-steps .is-active svg { color: var(--color-mark); animation: live-steps-turn 1s linear infinite; }
+.live-steps .is-done { color: var(--color-text-secondary); }
+.live-steps .is-done svg { color: var(--color-mark); }
+.live-steps .is-failed svg { color: var(--color-error); }
+@keyframes live-steps-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .live-steps .is-active svg { animation-duration: 6s; } }

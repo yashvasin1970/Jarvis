@@ -34,6 +34,7 @@ from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.server.answer_plan import note
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 from openjarvis.tools.jarvis_capable import (QWEN, SKIP_DIRS, TEXT_EXT, _ask, _backup, _code_block, _desktop, _json, _resolve,
                                              _safe_place)
@@ -266,6 +267,7 @@ def _fence(text: str) -> str:
 
 def create(what: str, name: str = "") -> tuple[bool, str]:
     t0 = time.time()
+    note("Plan the project")
     plan = _json(_ask(QWEN, PLAN, what, 10000, 0.2)) or _json(_quick(PLAN, what, 6000)) or {}
     items = [f for f in plan.get("files") or [] if isinstance(f, dict) and f.get("path")][:14]
     if not items:
@@ -290,16 +292,19 @@ def create(what: str, name: str = "") -> tuple[bool, str]:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
         return ""
+    note(f"Write the {len(items)} files")
     with cf.ThreadPoolExecutor(5) as ex:
         problems = [x for x in ex.map(write, items) if x]
     ok, out, errs = None, "", []
     for rnd in range(4):
+        note("Check for errors and run the tests" if rnd == 0 else "Test it again")
         errs = find_errors(folder)
         ok, out = (False, "") if errs else run_tests(folder)
         if not errs and ok is not False:
             break
         if rnd == 3:
             break
+        note("Fix what went wrong")
         _fix(folder, spec, "\n".join(errs) or out)
     _git(folder, "init", "-q", "-b", "main")
     _commit(folder, "First version, made by Jarvis")
