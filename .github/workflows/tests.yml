@@ -12,6 +12,10 @@ jobs:
   tests:
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        started-from: [bash, pwsh]     # programs started from PowerShell 7 can behave differently
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -22,7 +26,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m unittest discover -s tests -t . -v 2>&1 | tee result.txt && exit 0
+          ${{ matrix.started-from }} -c "python -m unittest discover -s tests -t . -v" 2>&1 | tee result.txt && exit 0
           # Show what failed on the run's page, not only in the log
           python - <<'EOF'
           import re

@@ -184,7 +184,7 @@ class Models(unittest.TestCase):
             def generate(self, msgs, model, **k):
                 calls.append(model)
                 if model == quiet and not up[0]:
-                    time.sleep(.2)
+                    time.sleep(2)
                     raise RuntimeError("silent")
                 return {"content": "hi"}
         with mock.patch.object(m, "health_put", lambda *a: None), mock.patch.object(m, "health_get", lambda k: {}):
@@ -196,11 +196,11 @@ class Models(unittest.TestCase):
             x._nim_bad_until[quiet] = time.time() - 1
             t = time.time()
             x.generate([], model=quiet)
-            self.assertLess(time.time() - t, .15, "nobody waits for a silent model twice")
-            time.sleep(.5)
+            self.assertLess(time.time() - t, 1.5, "nobody waits for a silent model twice")
+            time.sleep(3)
             up[0], x._nim_bad_until[quiet] = True, time.time() - 1
             x.generate([], model=quiet)
-            time.sleep(.5)
+            time.sleep(1.5)
             calls.clear()
             x.generate([], model=quiet)
             self.assertEqual(calls, [quiet], "used again once it answers")
@@ -214,11 +214,11 @@ class Chat(unittest.TestCase):
             chat = [ChatMessage(role=("user", "assistant")[i % 2], content=f"message {i}") for i in range(31)]
             self.assertEqual(c.shorten(chat[:5], None), chat[:5])
             c.shorten(chat, lambda *a, **k: "They talked about numbers and counted up in order, one message at a time.")
-            for _ in range(40):
+            for _ in range(200):
                 time.sleep(.05)
                 if (Path(t) / "s.json").exists():
                     break
-            time.sleep(.1)
+            time.sleep(.5)
             short = c.shorten(chat, lambda *a, **k: "x")
             self.assertLess(len(short), len(chat))
             self.assertIn("counted up", short[0].content)

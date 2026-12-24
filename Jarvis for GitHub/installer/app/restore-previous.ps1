@@ -49,7 +49,7 @@ if ($Action -eq 'save') {
 if (-not (Test-Path -LiteralPath $Done)) { 'There is no complete copy of a previous version to put back.'; exit 2 }
 if (-not $FilesOnly -and -not $NoStart) { & (Join-Path $Root 'jarvis-control.ps1') stop }
 $lock = Join-Path $Root 'src\uv.lock'
-$before = if (Test-Path -LiteralPath $lock) { (Get-FileHash -LiteralPath $lock).Hash } else { '' }
+$before = if (Test-Path -LiteralPath $lock) { [IO.File]::ReadAllText($lock) } else { '' }
 Copy-Tree (Join-Path $Keep 'src') (Join-Path $Root 'src') -Mirror
 Copy-Tree (Join-Path $Keep 'app') $Root
 if (-not (Test-Path -LiteralPath (Join-Path $Keep 'app\version.txt'))) {
@@ -66,7 +66,7 @@ if (-not $FilesOnly) {
     $env:UV_PYTHON_INSTALL_DIR = Join-Path $Root 'python'
     $env:UV_CACHE_DIR = Join-Path $Root 'cache\uv'
     $env:UV_PYTHON_PREFERENCE = 'only-managed'
-    if ($uv -and (Test-Path -LiteralPath $lock) -and (Get-FileHash -LiteralPath $lock).Hash -ne $before) {
+    if ($uv -and (Test-Path -LiteralPath $lock) -and [IO.File]::ReadAllText($lock) -ne $before) {
         'Getting its matching packages (this can take a few minutes)...'
         Push-Location (Join-Path $Root 'src')
         $ErrorActionPreference = 'Continue'
