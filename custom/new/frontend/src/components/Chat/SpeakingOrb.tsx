@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getSpeechLevel, useTtsStore } from '../../lib/tts';
 import { getMicLevel, useVoiceMode } from '../../lib/voiceMode';
+import { AnswerTimer } from './AnswerTimer';
 
 /**
  * Local change (2026-11-08, the user's request): while Jarvis reads a reply aloud, a glowing
@@ -499,7 +500,7 @@ export function SpeakingOrb({ voice = false }: { voice?: boolean } = {}) {
       {voice && (
         <div className="vm-captions" style={{ opacity: outro ? 0 : 1 }} aria-live="polite">
           <div className="vm-phase">
-            {vmPhase === 'listening' ? 'Listening' : vmPhase === 'thinking' ? 'Thinking' : vmPhase === 'speaking' ? 'Jarvis' : ''}
+            {vmPhase === 'listening' ? 'Listening' : vmPhase === 'thinking' ? <>Thinking <AnswerTimer /></> : vmPhase === 'speaking' ? 'Jarvis' : ''}
           </div>
           {heard && <div className="vm-heard">“{heard}”</div>}
           {reply && <div className="vm-reply">{reply}</div>}

@@ -1,0 +1,198 @@
+/*
+ * Local change (2026-12-24, "the interface is too old make it better"): the "Calm" look.
+ * Same black and blue, but only Jarvis's orb glows. The page is one rounded panel beside a flat
+ * sidebar; soft filled surfaces instead of neon outlines; no grid, grain or spinning rings behind
+ * the greeting; Geist (a modern font, shipped with the app) instead of Bahnschrift; labels in normal
+ * letters instead of spaced capitals. Loaded after index.css and outside its layers, so it wins;
+ * delete the import in main.tsx to go back. The files before: OpenJarvis\backups\ui-before-calm-2026-12-24.
+ */
+@import "@fontsource-variable/geist/wght.css";
+
+:root {
+  --font-display: 'Geist Variable', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Geist Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --jv-frame: #e9edf2;
+  --jv-soft: rgba(15, 40, 70, 0.05);
+  --jv-soft-hover: rgba(15, 40, 70, 0.09);
+  --jv-lift: 0 1px 2px rgba(15, 35, 60, 0.05), 0 12px 32px -14px rgba(15, 35, 60, 0.2);
+  --color-bg: #fbfcfd;
+  --color-bg-secondary: #f1f4f8;
+  --color-bg-tertiary: #e6ebf1;
+  --color-border: rgba(15, 40, 70, 0.09);
+  --color-text-tertiary: #66727f;
+  --color-user-bubble: #e4ecf5;
+}
+.dark {
+  --jv-frame: #050607;
+  --jv-soft: rgba(255, 255, 255, 0.045);
+  --jv-soft-hover: rgba(255, 255, 255, 0.085);
+  --jv-lift: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 44px -20px rgba(0, 0, 0, 0.9);
+  --color-bg: #0d0f12;
+  --color-bg-secondary: #14171b;
+  --color-bg-tertiary: #1d2127;
+  --color-surface: #191c21;
+  --color-border: rgba(255, 255, 255, 0.075);
+  --color-border-subtle: rgba(255, 255, 255, 0.045);
+  --color-text: #f1f3f6;
+  --color-text-secondary: #a6adb7;
+  --color-text-tertiary: #7d8590;
+  --color-code-bg: #090b0d;
+  --color-input-bg: #181b20;
+  --color-input-border: rgba(255, 255, 255, 0.07);
+  --color-user-bubble: #22272e;
+  --color-user-bubble-text: #f1f3f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --jv-frame: #050607;
+    --jv-soft: rgba(255, 255, 255, 0.045);
+    --jv-soft-hover: rgba(255, 255, 255, 0.085);
+    --jv-lift: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 44px -20px rgba(0, 0, 0, 0.9);
+    --color-bg: #0d0f12;
+    --color-bg-secondary: #14171b;
+    --color-bg-tertiary: #1d2127;
+    --color-surface: #191c21;
+    --color-border: rgba(255, 255, 255, 0.075);
+    --color-border-subtle: rgba(255, 255, 255, 0.045);
+    --color-text: #f1f3f6;
+    --color-text-secondary: #a6adb7;
+    --color-text-tertiary: #7d8590;
+    --color-code-bg: #090b0d;
+    --color-input-bg: #181b20;
+    --color-input-border: rgba(255, 255, 255, 0.07);
+    --color-user-bubble: #22272e;
+    --color-user-bubble-text: #f1f3f6;
+  }
+}
+
+/* The frame: a flat sidebar, and the page as one rounded panel */
+.hud-backdrop { display: none; }
+.jv-frame { background: var(--jv-frame); }
+.jv-sidebar { background: transparent; }
+.jv-main { background: var(--color-bg); }
+@media (min-width: 768px) {
+  .jv-main { margin: 8px 8px 8px 0; border-radius: 18px; border: 1px solid var(--color-border); }
+  .jv-frame[data-sidebar='closed'] .jv-main { margin-left: 8px; }
+}
+@media (max-width: 767px) {
+  .jv-sidebar { background: var(--color-bg-secondary); }
+}
+.jv-newchat { background: var(--jv-soft); height: 40px; margin-bottom: 6px; }
+.jv-newchat:hover { background: var(--jv-soft-hover) !important; }
+
+/* Type */
+.jarvis-greeting { font-weight: 500; font-size: clamp(30px, 3.6vw, 42px); letter-spacing: -0.035em; line-height: 1.1; }
+.jarvis-wordmark { font-weight: 600; font-size: 17px; letter-spacing: -0.02em; }
+.jarvis-model { font-size: 14.5px; letter-spacing: -0.01em; color: var(--color-text-secondary); }
+.sidebar-group { font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.prose { font-size: 15.5px; line-height: 1.7; }
+
+/* Beside Jarvis's icon: what he's doing and the seconds counting */
+.answer-head { display: flex; align-items: center; gap: 10px; min-height: 28px; margin: 2px 0 6px; font-size: 14px; }
+.answer-name { font-weight: 600; letter-spacing: -0.01em; color: var(--color-text); }
+.answer-phase { color: var(--color-text-secondary); }
+.answer-timer { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--color-mark); }
+.answer-head .answer-timer {
+  min-width: 52px; padding: 2px 9px; border-radius: 999px; text-align: center; font-size: 13px;
+  background: color-mix(in srgb, var(--color-mark) 12%, transparent);
+}
+
+/* Home: only the orb gives light */
+.hh-center { position: relative; }
+.hh-center::before {
+  content: ''; position: absolute; z-index: 0; top: -90px; left: 50%; width: 760px; max-width: 100%; height: 420px;
+  transform: translateX(-50%); pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-mark) 13%, transparent), transparent);
+}
+.hh-center > * { position: relative; z-index: 1; }
+.hh-orb-wrap { width: 176px; height: 168px; margin: 8px 0 10px; }
+.hh-orb-wrap .cc-orb { width: 168px; height: 168px; background: none; border: 0; box-shadow: none; }
+.hh-sub { margin-top: 10px; font-size: 15.5px; }
+
+/* The message box and the suggestions under it */
+.jarvis-composer { box-shadow: var(--jv-lift); }
+.jarvis-composer:focus-within { border-color: color-mix(in srgb, var(--color-text) 20%, transparent); }
+.jarvis-chip, .quick-button {
+  background: var(--jv-soft); border: 1px solid transparent; font-size: 13.5px; transition: background .15s;
+}
+.jarvis-chip:not(:disabled):hover, .quick-button:hover { background: var(--jv-soft-hover); border-color: transparent; }
+.quick-button { cursor: pointer; }
+.quick-button:focus-visible { outline: 2px solid var(--color-mark); outline-offset: 2px; }
+
+/* Command center, on the home screen and as a page */
+.cc-strip { background: none; border: 0; padding: 6px 0; }
+.cc-strip-title, .cc-panel-head, .cc-tile-head, .cc-mini-head, .cc-live, .cc-title {
+  font-family: inherit; text-transform: none; letter-spacing: 0;
+}
+.cc-strip-title { font-size: 14px; font-weight: 600; color: var(--color-text); }
+.cc-strip-btn { border-color: transparent; background: var(--jv-soft); }
+.cc-strip-btn:hover:not(:disabled) { border-color: transparent; background: var(--jv-soft-hover); }
+.cc-strip-action, .cc-action {
+  border: 0; border-radius: 14px; background: var(--jv-soft); padding: 11px 12px;
+}
+.cc-rank { background: color-mix(in srgb, var(--color-mark) 16%, transparent); color: var(--color-mark); }
+.tier-1 > .cc-rank { background: color-mix(in srgb, #ff5c6c 18%, transparent); color: #ff7885; }
+.tier-3 > .cc-rank { background: color-mix(in srgb, #ffb347 18%, transparent); color: #ffb347; }
+.cc-tier { border: 0; padding: 0; }
+.cc-item-btns button { border-color: transparent; }
+.cc-item-btns button:hover { border-color: transparent; background: var(--jv-soft-hover); }
+.cc-mini { border: 0; border-radius: 14px; background: var(--jv-soft); padding: 10px 12px; gap: 4px; transition: background .15s; }
+.cc-mini:hover { background: var(--jv-soft-hover); }
+.cc-mini-head { font-size: 12px; color: var(--color-text-secondary); }
+.cc-mini-head svg, .cc-tile-head svg { color: var(--color-mark); }
+.cc-mini-value { font-size: 13px; font-weight: 500; }
+.cc-tile { border: 0; border-radius: 16px; background: var(--jv-soft); }
+.cc-tile.side-left::before, .cc-tile.side-right::before,
+.cc-tile.side-left::after, .cc-tile.side-right::after { display: none; }
+.cc-tile-head { font-size: 12.5px; color: var(--color-text-secondary); }
+.cc-tile-headline { font-weight: 600; letter-spacing: -0.01em; }
+.cc-bar-track { height: 5px; border: 0; background: var(--jv-soft-hover); }
+.cc-bar-fill { background: var(--color-mark); }
+.cc-bar.is-warn .cc-bar-fill { background: #ffb347; }
+.cc-bar.is-bad .cc-bar-fill { background: #ff5c6c; }
+.cc-bar .cc-bar-fill, .cc-bar.is-warn .cc-bar-fill, .cc-bar.is-bad .cc-bar-fill { box-shadow: none; }
+.cc-grid-bg { display: none; }
+.cc-page { background: radial-gradient(900px 480px at 50% 0, color-mix(in srgb, var(--color-mark) 9%, transparent), transparent 75%), var(--color-bg); }
+.cc-title { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.cc-greet { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.03em; }
+.cc-btn, .cc-chip { border-color: transparent; background: var(--jv-soft); }
+.cc-btn:hover:not(:disabled) { border-color: transparent; background: var(--jv-soft-hover); }
+.cc-btn-strong { background: var(--color-mark); color: var(--color-on-accent); font-weight: 600; }
+.cc-btn-strong:hover:not(:disabled) { background: var(--color-accent-hover); }
+.cc-panel { border: 0; background: none; padding: 14px 0; }
+.cc-panel-head { font-size: 14px; font-weight: 600; color: var(--color-text); }
+.cc-page .cc-ring.r2, .cc-page .cc-ring.r3 { display: none; }
+.cc-page .cc-ring.r1 { border-color: color-mix(in srgb, var(--color-mark) 14%, transparent); }
+.cc-page .cc-orb { border: 0; box-shadow: none; }
+
+/* Voice mode: the words under the big orb */
+.vm-phase { font-size: 14px; letter-spacing: 0; text-transform: none; }
+.vm-phase .answer-timer { margin-left: 6px; color: inherit; }
+
+/* Home, lined up: one row of suggestions, everything as wide as the message box, columns start level */
+.jarvis-chip { padding-inline: 12px; gap: 6px; font-size: 13px; }
+.cc-strip, .quick-buttons { max-width: 728px; }
+.hh-side { top: 72px; justify-content: flex-start; }
+
+/* Chat names use the full width; pin / rename / delete only take space while you point at a chat */
+@media (hover: hover) {
+  .group:not(:hover):not(:focus-within) > div > .chat-row-btn:not(.is-on):not(.is-confirm) { width: 0; padding-inline: 0; overflow: hidden; }
+}
+@media (min-width: 1100px) { .jv-chips { margin-inline: -24px; } }
+
+/* the orange notes were too pale on white */
+:root { --jv-amber: #9a5700; }
+.dark { --jv-amber: #ffb347; }
+@media (prefers-color-scheme: dark) { :root:not(.light) { --jv-amber: #ffb347; } }
+.cc-strip-nag, .cc-nag, .cc-old, .cc-tier.tier-3, .tier-3 > .cc-rank,
+.cc-bar.is-warn .cc-bar-top span:last-child { color: var(--jv-amber); }
+
+/* Code: the dark colours also when Jarvis follows Windows' dark mode; <= and ++ shown as typed */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .hljs-keyword, :root:not(.light) .hljs-selector-tag, :root:not(.light) .hljs-literal, :root:not(.light) .hljs-section, :root:not(.light) .hljs-link { color: #a78bfa; }
+  :root:not(.light) .hljs-string, :root:not(.light) .hljs-title, :root:not(.light) .hljs-name, :root:not(.light) .hljs-type, :root:not(.light) .hljs-attribute, :root:not(.light) .hljs-symbol, :root:not(.light) .hljs-bullet, :root:not(.light) .hljs-addition, :root:not(.light) .hljs-variable, :root:not(.light) .hljs-template-tag, :root:not(.light) .hljs-template-variable { color: #34d399; }
+  :root:not(.light) .hljs-number, :root:not(.light) .hljs-regexp, :root:not(.light) .hljs-built_in, :root:not(.light) .hljs-params { color: #fbbf24; }
+  :root:not(.light) .hljs-function { color: #60a5fa; }
+}
+.prose code, .prose pre, .code-block-wrapper { font-variant-ligatures: none; }
+.code-block-wrapper { border: 1px solid var(--color-border); border-radius: 14px !important; }

@@ -3,8 +3,8 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 63, in [`new/`](new)
-- **Changed upstream files:** 71, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
+- **New files:** 66, in [`new/`](new)
+- **Changed upstream files:** 72, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
 These are copies for reading. The installer uses `installer/source/jarvis-source.zip`.
@@ -22,6 +22,8 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 
 | File | What it does |
 |---|---|
+| [`AnswerTimer.test.tsx`](new/frontend/src/components/Chat/AnswerTimer.test.tsx) |  |
+| [`AnswerTimer.tsx`](new/frontend/src/components/Chat/AnswerTimer.tsx) |  |
 | [`ChatHeader.tsx`](new/frontend/src/components/Chat/ChatHeader.tsx) | Top bar of the chat |
 | [`CommandStrip.tsx`](new/frontend/src/components/Chat/CommandStrip.tsx) | Command center strip on the home screen |
 | [`HomeHud.tsx`](new/frontend/src/components/Chat/HomeHud.tsx) | Home screen in the command-center look |
@@ -53,6 +55,12 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 |---|---|
 | [`CommandCenterPage.tsx`](new/frontend/src/pages/CommandCenterPage.tsx) | The Command center page |
 | [`ScreenAnswerPage.tsx`](new/frontend/src/pages/ScreenAnswerPage.tsx) | The answer window for screen questions |
+
+### `frontend/src/styles`
+
+| File | What it does |
+|---|---|
+| [`calm.css`](new/frontend/src/styles/calm.css) | the "Calm" look. |
 
 ### `src/openjarvis/server`
 
@@ -131,6 +139,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `frontend/src/components/SetupScreen.tsx`
 - `frontend/src/components/Sidebar/ConversationList.tsx`
 - `frontend/src/components/Sidebar/Sidebar.tsx`
+- `frontend/src/components/SystemPulse.tsx`
 - `frontend/src/components/setup/SourceConnectFlow.tsx`
 - `frontend/src/index.css`
 - `frontend/src/lib/api.ts`

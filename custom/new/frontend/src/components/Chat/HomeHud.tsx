@@ -14,12 +14,9 @@ export function HomeHudCenter({ greeting }: { greeting: string }) {
   return (
     <div className="hh-center">
       <div className="cc-orb-wrap hh-orb-wrap">
-        <div className="cc-ring r1" aria-hidden />
-        <div className="cc-ring r2" aria-hidden />
-        <div className="cc-ring r3" aria-hidden />
         <button type="button" className="cc-orb" onClick={() => useVoiceMode.getState().start()}
           title="Talk to Jarvis" aria-label="Talk to Jarvis">
-          <WorkingOrb size={128} />
+          <WorkingOrb size={168} />
         </button>
       </div>
       <h1 className="jarvis-greeting hh-greeting">{greeting}</h1>

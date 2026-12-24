@@ -2,6 +2,16 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.24.2]
+
+### Changed
+- **A fresh look for the chat window:** calm black and blue where only Jarvis's orb glows, the page as one rounded panel,
+  a modern font, soft surfaces instead of neon outlines, and full chat names in the sidebar. Light mode and phones too.
+- Code in answers is easier to read, and `<=` and `++` are shown exactly as typed.
+
+### Added
+- **Answer timer:** while Jarvis answers, the seconds count beside his icon, next to what he is doing.
+
 ## [2026.12.24.1]
 
 ### Security
