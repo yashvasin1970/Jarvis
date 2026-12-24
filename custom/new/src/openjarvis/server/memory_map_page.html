@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory map - Jarvis</title>
+<!-- 2026-12-08, "i want a memory map": everything Jarvis knows about the user as connected memories.
+     Data: GET/POST /v1/memory-map (server/memory_map.py). Plain JS, no libraries. -->
+<style>
+:root{--bg:#05080d;--panel:#0b1220ee;--edge:#1d3a5c;--blue:#4cc3ff;--text:#e6f1ff;--muted:#8aa4c0;--bad:#ff5c6c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at center,#0a1628 0%,var(--bg) 70%);
+  color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+canvas#map{position:fixed;inset:0;width:100%;height:100%;cursor:grab;display:block}
+canvas#map.drag{cursor:grabbing}
+.top{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:12px;padding:12px 18px;
+  background:linear-gradient(#05080df0,#05080d00);z-index:3;flex-wrap:wrap}
+.top h1{margin:0;font-size:19px;font-weight:600;letter-spacing:.3px}
+.top h1 span{color:var(--blue)}
+.top .sub{color:var(--muted);font-size:12.5px}
+.grow{flex:1}
+a.back{color:var(--muted);text-decoration:none;border:1px solid var(--edge);border-radius:9px;padding:6px 11px}
+a.back:hover{color:var(--text);border-color:#2c5785}
+input,select,textarea{font:inherit;color:var(--text);background:#0f1a2e;border:1px solid var(--edge);border-radius:9px;padding:7px 10px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--blue)}
+textarea{resize:vertical;min-height:64px;width:100%}
+button{font:inherit;color:var(--text);background:#18243a;border:1px solid var(--edge);border-radius:9px;padding:7px 12px;cursor:pointer}
+button:hover{background:#22324f;border-color:#2c5785}
+button.main{background:var(--blue);color:#04121e;border-color:var(--blue);font-weight:600}
+button.main:hover{background:#7dd6ff}
+button.danger{color:var(--bad);border-color:#5c2430}
+#search{width:220px}
+.kinds{position:fixed;left:14px;bottom:14px;display:flex;flex-direction:column;gap:4px;z-index:3;
+  background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:10px;backdrop-filter:blur(8px)}
+.kinds .h{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin-bottom:2px}
+.kind{display:flex;align-items:center;gap:8px;cursor:pointer;padding:3px 6px;border-radius:6px;user-select:none}
+.kind:hover{background:#18243a}
+.kind.off{opacity:.35}
+.kind i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.kind b{margin-left:auto;font-weight:500;color:var(--muted);font-size:12px;padding-left:12px}
+.panel{position:fixed;top:64px;right:14px;width:340px;max-height:calc(100% - 80px);overflow:auto;z-index:4;
+  background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:16px;backdrop-filter:blur(10px);display:none;
+  box-shadow:0 12px 40px #0009}
+.panel.open{display:block}
+.panel h2{margin:0 0 2px;font-size:18px}
+.panel .k{font-size:12px;text-transform:uppercase;letter-spacing:1px}
+.panel .d{margin:10px 0;color:#cfe0f5;white-space:pre-wrap}
+.panel .src{color:var(--muted);font-size:12px}
+.panel h3{font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);margin:16px 0 6px}
+.conn{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:7px;cursor:pointer}
+.conn:hover{background:#18243a}
+.conn i{width:9px;height:9px;border-radius:50%;flex:none}
+.conn small{color:var(--muted)}
+.conn .x{margin-left:auto;padding:0 7px;border:none;background:none;color:var(--muted)}
+.conn .x:hover{color:var(--bad)}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.row > *{flex:1}
+label.f{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+label.f + input,label.f + select{width:100%}
+.close{float:right;border:none;background:none;color:var(--muted);font-size:18px;padding:0 4px}
+.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:10}
+.modal.open{display:flex}
+.modal .box{width:min(440px,92vw);background:#0b1220;border:1px solid var(--edge);border-radius:14px;padding:18px}
+.modal h2{margin:0 0 4px;font-size:18px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0f1a2e;border:1px solid var(--edge);
+  border-radius:10px;padding:9px 16px;z-index:20;display:none;box-shadow:0 8px 30px #0008}
+.empty{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;color:var(--muted);text-align:center;z-index:2}
+.help{position:fixed;right:14px;bottom:14px;color:var(--muted);font-size:12px;z-index:3;text-align:right;line-height:1.6}
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div class="top">
+  <a class="back" href="/" title="Back to the chat">← Chat</a>
+  <div><h1>Memory <span>map</span></h1><div class="sub" id="sub">What Jarvis knows about you</div></div>
+  <div class="grow"></div>
+  <input id="search" placeholder="Search memories…" autocomplete="off" aria-label="Search memories">
+  <button id="learnBtn" title="Read all your chats, your resume and certificates, Gmail and AI chat exports, and add what matters">Gather from everywhere</button>
+  <button class="main" id="addBtn">+ Remember something</button>
+</div>
+<div class="kinds" id="kinds"></div>
+<div class="help">Click a memory to see it · drag to move · scroll to zoom</div>
+<div class="empty" id="empty"><div><b style="font-size:16px;color:var(--text)">Nothing here yet</b><br>Tell Jarvis about yourself, or press “+ Remember something”.</div></div>
+
+<aside class="panel" id="panel"></aside>
+
+<div class="modal" id="modal"><div class="box">
+  <h2 id="mTitle">Remember something</h2>
+  <div class="sub" style="color:var(--muted)">One short title and a sentence - like a note on a card.</div>
+  <label class="f" for="fKind">What is it?</label><select id="fKind"></select>
+  <label class="f" for="fTitle">Title</label><input id="fTitle" maxlength="80" placeholder="e.g. Ravi (best friend)">
+  <label class="f" for="fDetails">Details</label><textarea id="fDetails" maxlength="4000" placeholder="e.g. Classmate; we're building the IoT project together."></textarea>
+  <label class="f" for="fLink">Connect it to (optional)</label><input id="fLink" list="titles" placeholder="e.g. Internet of Things (IoT)">
+  <label class="f" for="fLabel">How are they connected? (optional)</label><input id="fLabel" maxlength="40" placeholder="e.g. classmate, studies, works on">
+  <datalist id="titles"></datalist>
+  <div class="row" style="margin-top:16px"><button id="mCancel">Cancel</button><button class="main" id="mSave">Save</button></div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const COLORS = { me: '#e6f1ff', person: '#ff6b9a', study: '#4cc3ff', project: '#b18cff', goal: '#ffd166', deadline: '#ff9f43',
+  place: '#5be3a1', device: '#9fb3c8', preference: '#ff8ad8', fact: '#7dd6ff', idea: '#c3f584' };
+let KINDS = {}, nodes = [], links = [], byId = new Map(), hidden = new Set(), selected = null, hover = null, query = '';
+const view = { x: 0, y: 0, k: 1 };
+const cv = $('map'), ctx = cv.getContext('2d');
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 3200); }
+async function api(path, opts) {
+  const r = await fetch(path, { ...(opts || {}), headers: { 'content-type': 'application/json', ...((opts || {}).headers || {}) } });
+  let j = {}; try { j = await r.json(); } catch {}
+  if (!r.ok) throw new Error(j.detail || ('Error ' + r.status));
+  return j;
+}
+
+// ---------------- data
+async function load(keepSel) {
+  let g;
+  try { g = await api('/v1/memory-map'); }
+  catch (e) { toast(e.message === 'wrong access code' ? 'The memory map opens on the PC itself.' : 'Could not load the map: ' + e.message); return; }
+  KINDS = g.kinds;
+  const old = byId;
+  byId = new Map();
+  const w = cv.clientWidth, h = cv.clientHeight, kindList = Object.keys(KINDS);
+  nodes = g.nodes.map((n) => {
+    const p = old.get(n.id);
+    const ang = (kindList.indexOf(n.kind) / kindList.length) * Math.PI * 2 + Math.random() * 0.6;
+    const o = { ...n, x: p ? p.x : (n.kind === 'me' ? 0 : Math.cos(ang) * (160 + Math.random() * 80)),
+      y: p ? p.y : (n.kind === 'me' ? 0 : Math.sin(ang) * (160 + Math.random() * 80)), vx: 0, vy: 0 };
+    byId.set(n.id, o); return o;
+  });
+  links = g.links.filter((l) => byId.has(l.a) && byId.has(l.b)).map((l) => ({ ...l, s: byId.get(l.a), t: byId.get(l.b) }));
+  heat = 1;
+  paintKinds(); fillTitles();
+  $('sub').textContent = `${nodes.length - 1} memories · what Jarvis knows about you`;
+  $('empty').style.display = nodes.length <= 1 ? 'flex' : 'none';
+  if (keepSel && selected) { selected = byId.get(selected.id) || null; selected ? openPanel(selected) : closePanel(); }
+}
+function paintKinds() {
+  const counts = {}; nodes.forEach((n) => counts[n.kind] = (counts[n.kind] || 0) + 1);
+  const box = $('kinds'); box.innerHTML = '<div class="h">Show</div>';
+  for (const [k, name] of Object.entries(KINDS)) {
+    if (k === 'me' || !counts[k]) continue;
+    const el = document.createElement('div'); el.className = 'kind' + (hidden.has(k) ? ' off' : '');
+    el.innerHTML = `<i style="background:${COLORS[k]}"></i>${name}<b>${counts[k]}</b>`;
+    el.onclick = () => { hidden.has(k) ? hidden.delete(k) : hidden.add(k); paintKinds(); };
+    box.append(el);
+  }
+  if (box.children.length === 1) box.style.display = 'none'; else box.style.display = '';
+}
+function fillTitles() { $('titles').innerHTML = nodes.map((n) => `<option value="${esc(n.title)}">`).join(''); }
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------------- physics (a gentle spring layout)
+let heat = 1;
+function visible(n) { return n.kind === 'me' || !hidden.has(n.kind); }
+function stepPhysics() {
+  if (heat < 0.002) return;
+  const vis = nodes.filter(visible);
+  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+    const a = vis[i], b = vis[j]; let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy + 0.01;
+    if (d2 > 250000) continue;
+    const f = 2600 / d2, d = Math.sqrt(d2); dx /= d; dy /= d;
+    a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+  }
+  for (const l of links) {
+    if (!visible(l.s) || !visible(l.t)) continue;
+    const want = (l.s.kind === 'me' || l.t.kind === 'me') ? 170 : 85;
+    let dx = l.t.x - l.s.x, dy = l.t.y - l.s.y; const d = Math.sqrt(dx * dx + dy * dy) || 1, f = (d - want) * 0.012;
+    dx /= d; dy /= d; l.s.vx += dx * f; l.s.vy += dy * f; l.t.vx -= dx * f; l.t.vy -= dy * f;
+  }
+  for (const n of vis) {
+    if (n.kind === 'me') { n.x = n.y = 0; n.vx = n.vy = 0; continue; }
+    if (n === dragNode) continue;
+    n.vx -= n.x * 0.0012; n.vy -= n.y * 0.0012;
+    n.x += n.vx * heat; n.y += n.vy * heat; n.vx *= 0.82; n.vy *= 0.82;
+  }
+  heat *= 0.994;
+}
+
+// ---------------- drawing
+function radius(n) { return n.kind === 'me' ? 24 : 7 + Math.min(n.degree, 8) * 1.4; }
+function matches(n) { return !query || (n.title + ' ' + n.details).toLowerCase().includes(query); }
+const pulses = [];
+function draw(t) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  ctx.save(); ctx.translate(w / 2 + view.x, h / 2 + view.y); ctx.scale(view.k, view.k);
+  const focus = selected || hover, near = new Set();
+  if (focus) { near.add(focus.id); links.forEach((l) => { if (l.s === focus) near.add(l.t.id); if (l.t === focus) near.add(l.s.id); }); }
+  // links
+  for (const l of links) {
+    if (!visible(l.s) || !visible(l.t)) continue;
+    const on = focus && (l.s === focus || l.t === focus), dim = (focus && !on) || (query && !(matches(l.s) && matches(l.t)));
+    ctx.strokeStyle = on ? '#4cc3ffcc' : dim ? '#1d3a5c55' : '#2c5785aa'; ctx.lineWidth = (on ? 2 : 1.1) / Math.sqrt(view.k);
+    ctx.beginPath(); ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y); ctx.stroke();
+    if (on && l.label) { ctx.fillStyle = '#8aa4c0'; ctx.font = `${11 / view.k}px Segoe UI`; ctx.textAlign = 'center';
+      ctx.fillText(l.label, (l.s.x + l.t.x) / 2, (l.s.y + l.t.y) / 2 - 4 / view.k); }
+  }
+  // signals travelling along the links, like neurons firing
+  if (Math.random() < 0.08 && links.length) { const l = links[Math.floor(Math.random() * links.length)]; if (visible(l.s) && visible(l.t)) pulses.push({ l, p: 0, dir: Math.random() < 0.5 }); }
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const q = pulses[i]; q.p += 0.012; if (q.p >= 1) { pulses.splice(i, 1); continue; }
+    const a = q.dir ? q.l.s : q.l.t, b = q.dir ? q.l.t : q.l.s, x = a.x + (b.x - a.x) * q.p, y = a.y + (b.y - a.y) * q.p;
+    ctx.fillStyle = `rgba(125,214,255,${Math.sin(q.p * Math.PI) * 0.9})`; ctx.beginPath(); ctx.arc(x, y, 2 / Math.sqrt(view.k), 0, 7); ctx.fill();
+  }
+  // nodes
+  const showAll = nodes.length <= 70 || view.k > 1.3;
+  for (const n of nodes) {
+    if (!visible(n)) continue;
+    const r = radius(n), c = COLORS[n.kind] || '#7dd6ff', dim = (focus && !near.has(n.id)) || (query && !matches(n) && n.kind !== 'me');
+    ctx.globalAlpha = dim ? 0.25 : 1;
+    ctx.shadowColor = c; ctx.shadowBlur = (n === focus ? 26 : 12) * (n.kind === 'me' ? 1.6 : 1);
+    ctx.fillStyle = n.kind === 'me' ? '#0b1220' : c; ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 7); ctx.fill();
+    ctx.shadowBlur = 0;
+    if (n.kind === 'me') {
+      ctx.strokeStyle = '#4cc3ff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#4cc3ff66'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(n.x, n.y, r + 7 + Math.sin(t / 600) * 2, 0, 7); ctx.stroke();
+      ctx.fillStyle = '#e6f1ff'; ctx.font = '600 13px Segoe UI'; ctx.textAlign = 'center'; ctx.fillText('You', n.x, n.y + 4.5);
+    } else if (n === selected) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(n.x, n.y, r + 3, 0, 7); ctx.stroke(); }
+    if (n.kind !== 'me' && (showAll || near.has(n.id) || n.degree > 2 || (query && matches(n)))) {
+      ctx.fillStyle = dim ? '#8aa4c0' : '#e6f1ff'; ctx.font = `${(n === focus ? 13.5 : 12) / Math.max(view.k, 0.8)}px Segoe UI`;
+      ctx.textAlign = 'center'; ctx.fillText(n.title.length > 34 ? n.title.slice(0, 33) + '…' : n.title, n.x, n.y + r + 14 / Math.max(view.k, 0.8));
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+function frame(t) { for (let i = 0; i < 2; i++) stepPhysics(); draw(t); requestAnimationFrame(frame); }
+
+// ---------------- mouse: pick, drag, pan, zoom
+function toWorld(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - r.width / 2 - view.x) / view.k, y: (e.clientY - r.top - r.height / 2 - view.y) / view.k }; }
+function pick(e) { const p = toWorld(e); let best = null, bd = 1e9;
+  for (const n of nodes) { if (!visible(n)) continue; const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < radius(n) + 6 / view.k && d < bd) { best = n; bd = d; } }
+  return best; }
+let dragNode = null, panning = null, moved = false;
+cv.addEventListener('mousedown', (e) => { moved = false; const n = pick(e);
+  if (n && n.kind !== 'me') { dragNode = n; } else panning = { x: e.clientX - view.x, y: e.clientY - view.y };
+  cv.classList.add('drag'); });
+window.addEventListener('mousemove', (e) => {
+  if (dragNode) { const p = toWorld(e); dragNode.x = p.x; dragNode.y = p.y; dragNode.vx = dragNode.vy = 0; moved = true; heat = Math.max(heat, 0.3); return; }
+  if (panning) { view.x = e.clientX - panning.x; view.y = e.clientY - panning.y; moved = true; return; }
+  if (e.target === cv) { const n = pick(e); if (n !== hover) { hover = n; cv.style.cursor = n ? 'pointer' : 'grab'; } }
+});
+window.addEventListener('mouseup', (e) => {
+  cv.classList.remove('drag');
+  if (!moved && e.target === cv) { const n = pick(e); n ? openPanel(n) : closePanel(); }
+  dragNode = null; panning = null;
+});
+cv.addEventListener('wheel', (e) => { e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2;
+  const k = Math.min(3, Math.max(0.3, view.k * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; }, { passive: false });
+
+// ---------------- side panel
+function neighbours(n) { return links.filter((l) => l.s === n || l.t === n).map((l) => ({ o: l.s === n ? l.t : l.s, l })); }
+function openPanel(n) {
+  selected = n; const p = $('panel'); p.classList.add('open');
+  const src = { seed: 'Jarvis found it on your PC', 'seed:notes': 'from your D:\\NOTES folders', 'seed:deadlines': 'from your email & calendar (deadline radar)',
+    'seed:plans': 'from your study plans', 'seed:pc': 'found on your PC', chat: 'you told Jarvis', learned: 'Jarvis learned it from your chats',
+    phone: 'from the phone app', you: 'you added it here', test: 'test', 'from:jarvis': 'gathered from your Jarvis chats',
+    'from:documents': 'gathered from your documents', 'from:gmail': 'gathered from your Gmail', 'from:google': 'gathered from your calendar',
+    'from:chats': 'gathered from your other AI chats', 'from:whatsapp': 'gathered from your WhatsApp chats',
+    'from:instagram': 'gathered from your Instagram', 'from:facebook': 'gathered from your Facebook',
+    'from:linkedin': 'gathered from your LinkedIn', 'from:spotify': 'gathered from your Spotify listening',
+    'from:youtube': 'gathered from your YouTube', 'from:notes': 'from notes you dropped in',
+    'from:chatgpt': 'gathered from your ChatGPT chats', 'from:claude': 'gathered from your Claude chats',
+    'from:gemini': 'gathered from your Gemini chats', 'from:codex': 'gathered from your Codex chats' }[n.source] || n.source;
+  const when = n.updated ? new Date(n.updated * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const nb = neighbours(n).sort((a, b) => a.o.title.localeCompare(b.o.title));
+  p.innerHTML = `<button class="close" id="pClose" aria-label="Close">×</button>
+    <div class="k" style="color:${COLORS[n.kind]}">${esc(KINDS[n.kind] || n.kind)}</div>
+    <h2>${esc(n.title)}</h2>
+    ${n.details ? `<div class="d">${esc(n.details)}</div>` : ''}
+    <div class="src">${esc(src)}${when ? ' · ' + when : ''}</div>
+    <h3>Connected to (${nb.length})</h3>
+    <div id="conns">${nb.map(({ o, l }) => `<div class="conn" data-id="${o.id}"><i style="background:${COLORS[o.kind]}"></i><span>${esc(o.title)}${l.label ? ` <small>· ${esc(l.label)}</small>` : ''}</span><button class="x" data-unlink="${o.id}" title="Disconnect">×</button></div>`).join('') || '<div class="src">Nothing yet.</div>'}</div>
+    <div class="row"><input id="pLink" list="titles" placeholder="Connect to…"><button id="pLinkBtn" style="flex:0">Connect</button></div>
+    ${n.kind === 'me' ? `<h3>About you</h3><textarea id="eDetails" maxlength="4000" placeholder="Anything Jarvis should always know about you">${esc(n.details.startsWith('The user - everything') ? '' : n.details)}</textarea>
+      <div class="row"><button class="main" id="eSave">Save</button></div>` :
+    `<h3>Change it</h3>
+    <label class="f" for="eTitle">Title</label><input id="eTitle" maxlength="80" value="${esc(n.title)}">
+    <label class="f" for="eKind">Kind</label><select id="eKind">${Object.entries(KINDS).filter(([k]) => k !== 'me').map(([k, v]) => `<option value="${k}"${k === n.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>
+    <label class="f" for="eDetails">Details</label><textarea id="eDetails" maxlength="4000">${esc(n.details)}</textarea>
+    <div class="row"><button class="danger" id="eForget">Forget this</button><button class="main" id="eSave">Save</button></div>`}`;
+  $('pClose').onclick = closePanel;
+  p.querySelectorAll('.conn').forEach((el) => el.onclick = (e) => { if (e.target.dataset.unlink) return; const o = byId.get(+el.dataset.id); if (o) openPanel(o); });
+  p.querySelectorAll('[data-unlink]').forEach((b) => b.onclick = async () => {
+    try { await api(`/v1/memory-map/link?a=${n.id}&b=${b.dataset.unlink}`, { method: 'DELETE' }); await load(true); } catch (e) { toast(e.message); } });
+  $('pLinkBtn').onclick = async () => {
+    const o = nodes.find((x) => x.title.toLowerCase() === $('pLink').value.trim().toLowerCase());
+    if (!o) return toast('Pick an existing memory from the list.');
+    try { await api('/v1/memory-map/link', { method: 'POST', body: JSON.stringify({ a: n.id, b: o.id }) }); await load(true); } catch (e) { toast(e.message); } };
+  $('eSave').onclick = async () => {
+    try { await api('/v1/memory-map/node', { method: 'POST', body: JSON.stringify({ id: n.id, kind: n.kind === 'me' ? 'me' : $('eKind').value,
+      title: n.kind === 'me' ? 'You' : $('eTitle').value, details: $('eDetails').value }) }); toast('Saved.'); await load(true); } catch (e) { toast(e.message); } };
+  if ($('eForget')) $('eForget').onclick = async () => {
+    if (!confirm(`Forget “${n.title}”? Jarvis won't add it back by himself.`)) return;
+    try { await api('/v1/memory-map/node/' + n.id, { method: 'DELETE' }); toast('Forgotten.'); selected = null; closePanel(); await load(); } catch (e) { toast(e.message); } };
+}
+function closePanel() { selected = null; $('panel').classList.remove('open'); }
+
+// ---------------- add / search / learn
+function openModal() {
+  $('fKind').innerHTML = Object.entries(KINDS).filter(([k]) => k !== 'me').map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  $('fKind').value = 'person'; ['fTitle', 'fDetails', 'fLink', 'fLabel'].forEach((id) => $(id).value = '');
+  if (selected && selected.kind !== 'me') $('fLink').value = selected.title;
+  $('modal').classList.add('open'); setTimeout(() => $('fTitle').focus(), 50);
+}
+$('addBtn').onclick = openModal;
+$('mCancel').onclick = () => $('modal').classList.remove('open');
+$('modal').onclick = (e) => { if (e.target.id === 'modal') $('modal').classList.remove('open'); };
+$('mSave').onclick = async () => {
+  try {
+    const r = await api('/v1/memory-map/node', { method: 'POST', body: JSON.stringify({ kind: $('fKind').value, title: $('fTitle').value,
+      details: $('fDetails').value, link_to: $('fLink').value.trim() || null, label: $('fLabel').value }) });
+    $('modal').classList.remove('open'); toast('Remembered.'); await load(); const n = byId.get(r.id); if (n) openPanel(n);
+  } catch (e) { toast(e.message); }
+};
+$('search').oninput = () => {
+  query = $('search').value.trim().toLowerCase();
+  const hit = query && nodes.find((n) => n.kind !== 'me' && visible(n) && n.title.toLowerCase().includes(query));
+  if (hit) { view.x = -hit.x * view.k; view.y = -hit.y * view.k; }
+};
+// 2026-12-08 "take memory from everywhere": chats, documents, Gmail, calendar, other AIs' exports
+async function watchGather() {
+  const b = $('learnBtn'); b.disabled = true;
+  for (;;) {
+    let g; try { g = await api('/v1/memory-map/gather'); } catch (e) { toast(e.message); break; }
+    if (!g.running) {
+      b.textContent = 'Gather from everywhere'; b.disabled = false; await load(true);
+      if (g.at) toast(g.error ? 'Gathering stopped: ' + g.error : `Done: ${g.added} new memories, ${g.updated} updated.`);
+      return;
+    }
+    b.textContent = 'Reading ' + (g.step || '…').replace(/^your /, '').split(' (')[0] + '…';
+    await load(true);
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  b.textContent = 'Gather from everywhere'; b.disabled = false;
+}
+$('learnBtn').onclick = async () => {
+  try { await api('/v1/memory-map/gather', { method: 'POST' }); toast('Gathering from your chats, documents, Gmail and anything in Memory import (WhatsApp, Instagram…)'); watchGather(); }
+  catch (e) { toast(e.message); }
+};
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('modal').classList.remove('open'); closePanel(); } });
+
+load().then(() => { requestAnimationFrame(frame); api('/v1/memory-map/gather').then((g) => { if (g.running) watchGather(); }).catch(() => {}); });
+setInterval(() => { if (!document.hidden && !dragNode && !selected && !$('modal').classList.contains('open')) load(); }, 60000);
+</script>
+</body>
+</html>

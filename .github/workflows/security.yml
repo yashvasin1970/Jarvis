@@ -1,0 +1,39 @@
+# Looks up every package Jarvis installs in the public list of known security problems:
+# every Monday, and whenever the package lists change.
+name: Security
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths: ["Jarvis for GitHub/installer/requirements/**", "Jarvis for GitHub/installer/source/**", ".github/workflows/security.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [code-runner, google-tools, image-tools, voice-popup, main]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pip-audit uv
+      - name: Get the main program's package list
+        if: matrix.part == 'main'
+        shell: bash
+        run: |
+          mkdir .build && cd .build
+          python -m zipfile -e "../Jarvis for GitHub/installer/source/jarvis-source.zip" src
+          cd src
+          uv export --frozen --no-dev --no-emit-project --no-hashes --extra desktop --extra pdf --extra voice -o ../../list.txt > /dev/null
+      - name: Get this tool's package list
+        if: matrix.part != 'main'
+        shell: bash
+        run: cp "Jarvis for GitHub/installer/requirements/${{ matrix.part }}.txt" list.txt
+      - run: pip-audit -r list.txt --no-deps --disable-pip --desc off --timeout 60

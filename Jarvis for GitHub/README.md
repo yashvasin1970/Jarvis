@@ -38,6 +38,7 @@ models, so all you need is a free NVIDIA account.
 | **PC controls** | "Volume to 30" · "Pause the music" · "Brightness to 50" · "Lock my PC" · "Open Spotify" |
 | **PC check-up** | "Check my PC" · "Run system diagnostics" · "Why is my laptop slow?" (read-only: CPU, memory, drives, battery wear, GPU heat, Wi-Fi, antivirus, updates, crashes) |
 | **Code & charts** | "Sum of the first 1000 primes?" · "Chart the marks in marks.xlsx" · "Test my Python code" — Jarvis writes and runs Python in a locked Windows sandbox (no internet, no programs, only copies of the files you name) and shows charts in the chat |
+| **Developer mode** | "Create a project: a to-do list in Python" · "Explain this GitHub repository: …" · "Find the errors in my project" · "Run the tests" · "Commit my changes" · "In marks.csv, who has the highest marks?" · "Check my website for errors" |
 | **Self-check** | "Check yourself" · "Fix yourself" · "Restart yourself" — Jarvis checks his own parts and repairs what he can |
 | **Command center** | On the home screen and full screen from the sidebar: today's top 3 actions (ranked, with Done / Drop and reminders about ignored advice), plus weather, calendar, email, reminders, tasks, PC and Jarvis health and news — gathered read-only every morning, never guessed Click an action and Jarvis looks into it and tells you, out loud, what it's about |
 | **Copied text** | "Translate what I copied into Hindi" · "Fix the grammar and copy it back" |
@@ -170,12 +171,22 @@ double-click **Restart Jarvis**.
 - The "Hey Jarvis" wake word is detected **on your PC**. Nothing is sent until you say it or
   hold Right Ctrl.
 - **Files:** Jarvis's file tools can only see and change files in your **Desktop** folder.
-- **Commands:** it can open apps, folders, websites and settings, but it **cannot** run
-  programs or commands.
+- **Commands:** terminal commands run only after you click **Run** in a window that shows the exact command
+  (a few harmless look-only ones, like showing a version, run at once), and code goes to GitHub only after you click
+  **Push**. To test programs, Jarvis does run them: small Python ones in a locked box without internet, C ones on a public
+  compiler website, and a project's own tests as normal programs - so only use projects you trust.
 - **Taking over the screen** only happens when you ask for it, with a visible frame and spoken
   steps; touching the mouse or keyboard ends it. Screenshots go to NVIDIA's AI while he works.
 - **The chat window** is only reachable from your own PC.
 - **Keep private:** never share or upload your `NVIDIA-API-KEY.txt` or `GOOGLE-ACCOUNT.txt` files.
+
+---
+
+## Updating, and going back
+
+Download the newer setup kit and double-click **Install Jarvis** again. Your key, chats and memories stay. Jarvis keeps the
+version you had: if the update doesn't work, it comes back by itself. To go back later, double-click **Undo last Jarvis
+update** in the Desktop **JARVIS** folder.
 
 ---
 

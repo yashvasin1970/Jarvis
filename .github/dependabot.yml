@@ -1,0 +1,8 @@
+# Keeps the building blocks of the checks up to date. (Jarvis's own packages have exact, tested
+# versions; the Security check reports the ones with known problems.)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

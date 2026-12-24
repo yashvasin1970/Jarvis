@@ -1,0 +1,32 @@
+# A version tag (like v2026.12.24) makes a release: the tests run first, then the setup kit is
+# zipped and published with the notes for that version from CHANGELOG.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version, notes and zip
+        run: |
+          set -euo pipefail
+          test "v$(tr -d '\r\n' < 'Jarvis for GitHub/installer/VERSION')" = "$TAG"
+          awk -v v="## [${TAG#v}]" 'index($0, v) == 1 {on=1; next} on && /^## \[/ {exit} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          cp -r "Jarvis for GitHub" "Jarvis Setup Kit"
+          zip -qr "Jarvis-Setup-Kit-${TAG#v}.zip" "Jarvis Setup Kit"
+          sha256sum "Jarvis-Setup-Kit-${TAG#v}.zip" > SHA256.txt
+      - run: gh release create "$TAG" "Jarvis-Setup-Kit-${TAG#v}.zip" SHA256.txt --title "Jarvis ${TAG#v}" --notes-file notes.md --verify-tag

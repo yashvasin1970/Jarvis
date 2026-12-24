@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis - Skills</title>
+<!-- 2026-12-15, "add skills like claude": skills are folders with a SKILL.md (Claude's format) in
+     OpenJarvis\skills. Data: /v1/skills (tools/jarvis_apps.py + tools/jarvis_skills.py). This PC only. -->
+<style>
+:root{--bg:#05080d;--panel:#0b1220;--edge:#1d3a5c;--blue:#4cc3ff;--text:#e6f1ff;--muted:#8aa4c0;--bad:#ff5c6c;--good:#46d39a}
+html,body{margin:0;background:radial-gradient(ellipse at top,#0a1628 0%,var(--bg) 65%) fixed;color:var(--text);
+  font:14px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100%}
+.wrap{max-width:1040px;margin:0 auto;padding:22px 22px 60px}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.top h1{margin:0;font-size:22px;font-weight:600}.top h1 span{color:var(--blue)}
+.grow{flex:1}
+a.back{color:var(--muted);text-decoration:none;border:1px solid var(--edge);border-radius:9px;padding:6px 11px}
+a.back:hover{color:var(--text);border-color:#2c5785}
+.lead{color:var(--muted);margin:4px 0 20px;max-width:780px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:var(--muted);margin:26px 0 10px;font-weight:600}
+.box{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:14px 15px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:13px 15px;display:flex;flex-direction:column;gap:7px}
+.card.off{opacity:.55}
+.card .name{font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px}
+.card .what{color:var(--muted);font-size:13px;flex:1}
+.files{font-size:12px;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+textarea,input{font:inherit;color:var(--text);background:#0f1a2e;border:1px solid var(--edge);border-radius:9px;padding:8px 10px;outline:none;width:100%;box-sizing:border-box}
+textarea:focus,input:focus{border-color:var(--blue)}
+textarea.code{font:13px/1.5 Consolas,"Cascadia Mono",monospace;min-height:320px}
+button{font:inherit;color:var(--text);background:#18243a;border:1px solid var(--edge);border-radius:9px;padding:7px 13px;cursor:pointer}
+button:hover{background:#22324f;border-color:#2c5785}
+button.main{background:var(--blue);color:#04121e;border-color:var(--blue);font-weight:600}
+button.main:hover{background:#7dd6ff}
+button.danger{color:var(--bad);border-color:#5c2430;background:transparent}
+button:disabled{opacity:.55;cursor:wait}
+.switch{margin-left:auto;font-size:12px;font-weight:400;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer}
+.msg{font-size:13px}.msg.ok{color:var(--good)}.msg.bad{color:var(--bad)}
+#editor{display:none;margin-top:12px}#editor.show{display:block}
+.tip{font-size:12.5px;color:var(--muted)}
+code{background:#0f1a2e;border:1px solid var(--edge);border-radius:6px;padding:1px 5px;font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1><span>Skills</span> Jarvis knows</h1>
+    <div class="grow"></div>
+    <a class="back" href="/apps">Apps</a>
+    <a class="back" href="/">Back to Jarvis</a>
+  </div>
+  <p class="lead">A skill is a saved set of instructions. When you ask for something that matches a skill, Jarvis
+    loads it and follows it, so he does that task the same way every time. They work like Claude's skills, and
+    Claude skills can be added here as they are.</p>
+
+  <h2>Teach Jarvis a new skill</h2>
+  <div class="box">
+    <textarea id="what" rows="3" placeholder="Describe it in your own words, e.g. &quot;When I ask for a weekly study plan, make a Monday-to-Sunday table with 2 subjects a day, harder ones in the morning, and Sunday for revision.&quot;"></textarea>
+    <div class="row" style="margin-top:9px">
+      <button class="main" id="make">Make the skill</button>
+      <button id="blank">Write it myself</button>
+      <button id="folder">Open skills folder</button>
+      <span class="msg" id="makeMsg"></span>
+    </div>
+    <div class="row" style="margin-top:9px">
+      <input id="importPath" placeholder="Add a Claude skill: paste the path of its folder or .zip file" style="flex:1">
+      <button id="import">Add</button>
+    </div>
+    <div id="editor">
+      <textarea class="code" id="text"></textarea>
+      <div class="row" style="margin-top:9px">
+        <button class="main" id="save">Save</button><button id="cancel">Close</button>
+        <span class="msg" id="saveMsg"></span>
+      </div>
+      <div class="tip" style="margin-top:6px">The top part between the <code>---</code> lines needs a <code>name</code>
+        and a <code>description</code> (when to use it). Everything below is what Jarvis follows.</div>
+    </div>
+  </div>
+
+  <h2>Your skills</h2>
+  <div class="grid" id="list"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let editing = "";
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"},
+                                      body: JSON.stringify(body)} : {});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || ("Error " + r.status));
+  return d;
+}
+function edit(folder, text) {
+  editing = folder; $("#text").value = text; $("#editor").classList.add("show"); $("#saveMsg").textContent = "";
+  $("#text").scrollIntoView({behavior: "smooth", block: "center"}); $("#text").focus();
+}
+const TEMPLATE = "---\nname: my-skill\ndescription: What it does and when to use it (the words you'd say).\n---\n# My skill\n\n- Step one\n- Step two\n";
+
+$("#blank").onclick = () => edit("", TEMPLATE);
+$("#cancel").onclick = () => $("#editor").classList.remove("show");
+$("#folder").onclick = () => api("/v1/skills/action", {action: "open-folder"});
+$("#save").onclick = async () => {
+  try { await api("/v1/skills/save", {text: $("#text").value, folder: editing});
+        $("#saveMsg").className = "msg ok"; $("#saveMsg").textContent = "Saved. Jarvis uses it from now on."; load(); }
+  catch (e) { $("#saveMsg").className = "msg bad"; $("#saveMsg").textContent = e.message; }
+};
+$("#make").onclick = async () => {
+  const msg = $("#makeMsg"), btn = $("#make");
+  btn.disabled = true; msg.className = "msg"; msg.textContent = "Jarvis is writing the skill (up to a minute)...";
+  try {
+    const d = await api("/v1/skills/make", {what: $("#what").value});
+    msg.className = "msg ok"; msg.textContent = `Made "${d.skill.name}". Check it below and change anything you like.`;
+    $("#what").value = ""; await load();
+    const s = window._skills.find(x => x.folder === d.skill.folder); if (s) edit(s.folder, s.text);
+  } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+  btn.disabled = false;
+};
+$("#import").onclick = async () => {
+  const msg = $("#makeMsg");
+  try { const d = await api("/v1/skills/action", {action: "import", path: $("#importPath").value});
+        msg.className = "msg ok"; msg.textContent = "Added: " + d.added.join(", "); $("#importPath").value = ""; load(); }
+  catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+};
+
+async function load() {
+  const d = await api("/v1/skills");
+  window._skills = d.skills;
+  const list = $("#list"); list.innerHTML = "";
+  if (!d.skills.length) list.innerHTML = `<div class="tip">No skills yet.</div>`;
+  d.skills.forEach(s => {
+    const el = document.createElement("div");
+    el.className = "card" + (s.on ? "" : " off");
+    el.innerHTML = `<div class="name">${esc(s.name)}
+        <label class="switch"><input type="checkbox" ${s.on ? "checked" : ""} style="width:auto"> on</label></div>
+      <div class="what">${esc(s.description)}</div>
+      ${s.files.length ? `<div class="files">Files: ${esc(s.files.join(", "))}</div>` : ""}
+      <div class="row"><button>Open / change</button><button class="danger">Remove</button></div>`;
+    el.querySelector("input").onchange = async e => { await api("/v1/skills/action", {action: e.target.checked ? "on" : "off", folder: s.folder}); load(); };
+    el.querySelector("button").onclick = () => edit(s.folder, s.text);
+    el.querySelector("button.danger").onclick = async () => {
+      if (!confirm(`Remove the skill "${s.name}"? A copy is kept in the skills-removed folder.`)) return;
+      await api("/v1/skills/action", {action: "remove", folder: s.folder}); load();
+    };
+    list.appendChild(el);
+  });
+}
+load();
+</script>
+</body>
+</html>

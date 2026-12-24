@@ -1,0 +1,75 @@
+# Changelog
+
+What changed in Jarvis, newest first. Versions are dates.
+
+## [2026.12.24]
+
+### Added
+- **Developer mode:** create complete projects, explain folders and GitHub repositories, find errors, run tests, write a
+  README, git save points and branches, a terminal that asks first, questions about databases and CSV files, website preview.
+- **Undo for updates:** the installed version is kept, and comes back by itself if an update doesn't work. There is also an
+  *Undo last Jarvis update* shortcut.
+- Long chats are summarised so Jarvis doesn't lose the thread; "What am I looking at?" knows the window in front.
+- More everyday study, maths and code answers are double-checked.
+- This repository: a proper README, this changelog, architecture and roadmap pages, automatic tests, weekly package checks,
+  a key scanner, versioned releases, and the project's own code shown separately in `custom/`.
+
+### Known issue
+- The first package check found 15 of 244 packages with known security problems. Updating them is the next step.
+
+### Fixed
+- **PC tools could not start on new installs** (since 9 December): three files were missing from the installer. Volume,
+  weather, reminders and similar tools work again.
+- When an AI model goes silent, another one takes over within seconds instead of minutes.
+- PDF reading works when Windows blocks the fast security part.
+- The guide said Jarvis can't run commands. It now says what he can run and when he asks.
+
+## [2026.12.23]
+
+- Jarvis learns with his own small neural network which tool fits a question.
+- He can ring your phone with news and report missed calls (needs the phone app, which isn't in the installer yet).
+- You choose which decisions he makes himself; without a choice he asks first.
+- The tools that failed most were fixed: file paths, web pages, helper reports.
+
+## [2026.12.21]
+
+- If NVIDIA's everyday model hangs, another model answers.
+- Faster, more reliable web search and daily learning.
+- A built-in Windows voice speaks if Jarvis's own voice is blocked.
+
+## [2026.12.18]
+
+- Picks a fast or a big model for each question; a second model double-checks hard answers.
+- Council of three models, "when X happens, do Y" rules, study coach with spaced repetition.
+- Big jobs, self-tested code, careful solving, reading whole books, project edits, close looks at pictures.
+- C programs, YouTube notes, nightly self-check, weekly report.
+- API keys can be entered in Settings.
+- The memory map keeps small details too.
+
+## [2026.12.17]
+
+- Floating desktop buddy in the installer.
+- Memory map learns from the screen (off by default) and suggests one improvement a day.
+- Restarting stops only Jarvis's own programs.
+
+## [2026.12.14]
+
+- Backup AI models, real links from web search, research reports, podcasts and mini apps.
+
+## [2026.12.13]
+
+- Clear and lock an Android phone; the buddy hides in full screen.
+
+## [2026.12.09]
+
+- File converter, summaries of whole videos and articles, study helpers, notes search, self-doctor, memory map, file tidying
+  and backups, faster start.
+
+## [2026.11.30]
+
+- Helpers (his own small AIs), sandboxed Python with charts, Start menu entry and tray icon, Command center, Lens, screen
+  operator, self-healing.
+
+## [2026.11.08]
+
+- First version on GitHub.

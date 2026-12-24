@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis - Apps</title>
+<!-- 2026-12-15, "make connecting apps easier": connect apps with one click or one pasted key.
+     Data: /v1/apps (tools/jarvis_apps.py). Works on this PC only. Plain JS, no libraries. -->
+<style>
+:root{--bg:#05080d;--panel:#0b1220;--edge:#1d3a5c;--blue:#4cc3ff;--text:#e6f1ff;--muted:#8aa4c0;--bad:#ff5c6c;--good:#46d39a}
+html,body{margin:0;background:radial-gradient(ellipse at top,#0a1628 0%,var(--bg) 65%) fixed;color:var(--text);
+  font:14px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100%}
+.wrap{max-width:1040px;margin:0 auto;padding:22px 22px 60px}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.top h1{margin:0;font-size:22px;font-weight:600}.top h1 span{color:var(--blue)}
+.top .grow{flex:1}
+a.back{color:var(--muted);text-decoration:none;border:1px solid var(--edge);border-radius:9px;padding:6px 11px}
+a.back:hover{color:var(--text);border-color:#2c5785}
+.lead{color:var(--muted);margin:4px 0 22px;max-width:760px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:1.3px;color:var(--muted);margin:28px 0 10px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:14px 15px;display:flex;flex-direction:column;gap:8px}
+.card .name{font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px}
+.card .what{color:var(--muted);font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+.dot.ok{background:var(--good);box-shadow:0 0 8px var(--good)}.dot.bad{background:var(--bad)}.dot.wait{background:#e6b84c}
+.tag{font-size:11px;color:var(--muted);border:1px solid var(--edge);border-radius:20px;padding:1px 8px;margin-left:auto;font-weight:400}
+.how{font-size:13px;background:#0f1a2e;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;display:none}
+.how.open{display:block}
+.how a{color:var(--blue)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input{font:inherit;color:var(--text);background:#0f1a2e;border:1px solid var(--edge);border-radius:9px;padding:8px 10px;outline:none;flex:1;min-width:0}
+input:focus{border-color:var(--blue)}
+button{font:inherit;color:var(--text);background:#18243a;border:1px solid var(--edge);border-radius:9px;padding:7px 13px;cursor:pointer}
+button:hover{background:#22324f;border-color:#2c5785}
+button.main{background:var(--blue);color:#04121e;border-color:var(--blue);font-weight:600}
+button.main:hover{background:#7dd6ff}
+button.danger{color:var(--bad);border-color:#5c2430;background:transparent}
+button:disabled{opacity:.55;cursor:wait}
+.msg{font-size:13px}.msg.ok{color:var(--good)}.msg.bad{color:var(--bad)}
+.builtin{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.builtin div{background:#0b122099;border:1px solid #16304c;border-radius:11px;padding:9px 12px;font-size:13px}
+.builtin b{display:block;font-weight:600;font-size:13.5px}
+.builtin span{color:var(--muted)}
+.banner{display:none;background:#10233a;border:1px solid #2c5785;border-radius:12px;padding:11px 14px;margin:10px 0}
+.banner.show{display:block}
+.empty{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1><span>Apps</span> Jarvis can use</h1>
+    <div class="grow"></div>
+    <a class="back" href="/skills">Skills</a>
+    <a class="back" href="/">Back to Jarvis</a>
+  </div>
+  <p class="lead">Connect an app with one click, or by pasting one key. Jarvis tests the connection first, then
+    restarts to start using it (that takes about 6 minutes). Keys stay on this PC.</p>
+  <div class="banner" id="banner"></div>
+
+  <h2>Connected</h2>
+  <div class="grid" id="mine"></div>
+
+  <h2>Add an app</h2>
+  <div class="grid" id="catalog"></div>
+
+  <h2>Any other app</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="name"><span class="dot"></span>Add by link</div>
+      <div class="what">If an app gives you an "MCP server" link (many do, under Settings &gt; Integrations or
+        AI connectors), paste it here. Add the key too if the app gave you one.</div>
+      <input id="cName" placeholder="App name, e.g. Notion">
+      <input id="cUrl" placeholder="https://... link">
+      <input id="cKey" placeholder="Key (only if the app gave one)" type="password" autocomplete="off">
+      <div class="row"><button class="main" id="cGo">Connect</button><span class="msg" id="cMsg"></span></div>
+    </div>
+  </div>
+
+  <h2>Built into Jarvis</h2>
+  <div class="builtin" id="builtin"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"},
+                                      body: JSON.stringify(body)} : {});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || ("Error " + r.status));
+  return d;
+}
+
+function restarting(name) {
+  const b = $("#banner");
+  b.innerHTML = `<b>${esc(name)} works.</b> Jarvis is restarting to start using it; he'll be back in about
+    6 minutes. Then just ask him, for example "use ${esc(name)} to ...".`;
+  b.classList.add("show");
+}
+
+function mineCard(a) {
+  const st = a.status;
+  const cls = st ? (st.ok ? "ok" : "bad") : "wait";
+  const line = st ? (st.ok ? `Connected - ${st.tools.length} abilities` : `Not working: ${esc(st.error)}`)
+                  : "Connects after the restart";
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML = `<div class="name"><span class="dot ${cls}"></span>${esc(a.name)}</div>
+    <div class="what">${line}${st && st.ok && st.tools.length ? `<br><span style="font-size:12px">${esc(st.tools.slice(0, 8).join(", "))}${st.tools.length > 8 ? ", ..." : ""}</span>` : ""}</div>
+    <div class="row"><button class="danger">Disconnect</button><span class="msg"></span></div>`;
+  el.querySelector("button").onclick = async () => {
+    if (!confirm(`Disconnect ${a.name}? Jarvis will restart (about 6 minutes).`)) return;
+    try { await api("/v1/apps/remove", {id: a.id}); load(); } catch (e) { el.querySelector(".msg").textContent = e.message; }
+  };
+  return el;
+}
+
+function catalogCard(c) {
+  const el = document.createElement("div");
+  el.className = "card";
+  const needsKey = c.needs === "token" || c.needs === "url_key";
+  el.innerHTML = `<div class="name"><span class="dot"></span>${esc(c.name)}
+      <span class="tag">${needsKey ? "needs a key" : "no account needed"}</span></div>
+    <div class="what">${esc(c.what)}</div>
+    ${needsKey ? `<div class="how">${esc(c.how)} <a href="${esc(c.link)}" target="_blank" rel="noopener">Open ${esc(new URL(c.link).host)}</a></div>
+      <input type="password" autocomplete="off" placeholder="Paste the key here" style="display:none">` : ""}
+    <div class="row"><button class="main">Connect</button><span class="msg"></span></div>`;
+  const btn = el.querySelector("button.main"), msg = el.querySelector(".msg");
+  const how = el.querySelector(".how"), key = el.querySelector("input");
+  btn.onclick = async () => {
+    if (needsKey && !how.classList.contains("open")) {
+      how.classList.add("open"); key.style.display = ""; key.focus(); btn.textContent = "Test and connect"; return;
+    }
+    if (needsKey && !key.value.trim()) { msg.className = "msg bad"; msg.textContent = "Paste the key first."; return; }
+    btn.disabled = true; msg.className = "msg"; msg.textContent = "Testing the connection...";
+    try {
+      const d = await api("/v1/apps/connect", {id: c.id, key: key ? key.value.trim() : ""});
+      if (!d.ok) { msg.className = "msg bad"; msg.textContent = d.error; btn.disabled = false; return; }
+      restarting(c.name); load();
+    } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; btn.disabled = false; }
+  };
+  return el;
+}
+
+$("#cGo").onclick = async () => {
+  const msg = $("#cMsg"), btn = $("#cGo");
+  btn.disabled = true; msg.className = "msg"; msg.textContent = "Testing the connection...";
+  try {
+    const d = await api("/v1/apps/connect", {name: $("#cName").value, url: $("#cUrl").value.trim(), key: $("#cKey").value.trim()});
+    if (!d.ok) { msg.className = "msg bad"; msg.textContent = d.error; btn.disabled = false; return; }
+    restarting($("#cName").value); $("#cName").value = $("#cUrl").value = $("#cKey").value = ""; msg.textContent = "";
+    btn.disabled = false; load();
+  } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; btn.disabled = false; }
+};
+
+async function load() {
+  let d;
+  try { d = await api("/v1/apps"); } catch (e) { $("#mine").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const mine = $("#mine"); mine.innerHTML = "";
+  if (!d.apps.length) mine.innerHTML = `<div class="empty">No extra apps yet. Pick one below.</div>`;
+  d.apps.forEach(a => mine.appendChild(mineCard(a)));
+  const cat = $("#catalog"); cat.innerHTML = "";
+  d.catalog.forEach(c => cat.appendChild(catalogCard(c)));
+  $("#builtin").innerHTML = d.built_in.map(b => `<div><b>${esc(b.name)}</b><span>${esc(b.what)}</span></div>`).join("");
+}
+load();
+</script>
+</body>
+</html>

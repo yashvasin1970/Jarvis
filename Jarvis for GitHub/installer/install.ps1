@@ -39,6 +39,9 @@ $JarvisFolder = Join-Path $DesktopDir 'JARVIS'
 $Url = "http://127.0.0.1:$Port"
 $Log = Join-Path $Root 'logs\install.log'
 $Steps = 11
+$script:Updating = $false
+trap { if ($script:Updating) { Fail "$($_.Exception.Message)" } else { break } }   # an unexpected error counts as a failed update too
+$Version = if (Test-Path (Join-Path $Kit 'VERSION')) { (Get-Content (Join-Path $Kit 'VERSION') -Raw).Trim() } else { 'unknown' }
 
 # ---- Helpers ----------------------------------------------------------------------------
 function Write-Log([string] $text) {
@@ -50,6 +53,13 @@ function Fail([string] $text) {
     Write-Host ''
     Say "SETUP STOPPED: $text" 'Red'
     Say "Details are in $Log" 'Red'
+    if ($script:Updating) {      # an update that didn't work: the version that did work comes back (2026-12-24)
+        try {
+            Stop-ExistingJarvis
+            & (Join-Path $Kit 'app\restore-previous.ps1') restore -Root $Root -JarvisHome $JarvisHome -NoStart | ForEach-Object { Say $_ 'Yellow' }
+            Say 'Use "Restart Jarvis" to start it.' 'Yellow'
+        } catch { Say "The previous version could not be put back: $($_.Exception.Message)" 'Red' }
+    }
     Say 'You can run "Install Jarvis" again; it carries on from where it stopped.' 'Yellow'
     exit 1
 }
@@ -245,6 +255,19 @@ foreach ($f in 'sqlite3.dll', '_sqlite3.pyd') {
 # ---- 4. Jarvis program ------------------------------------------------------------------
 Step 4 'Unpacking the Jarvis program'
 $Src = Join-Path $Root 'src'
+# An update first keeps a copy of the installed version (not again if the last update never finished: then the
+# copy from before it is the good one).
+$Marker = Join-Path $Root 'update-in-progress.txt'
+$Saved = Join-Path $Root 'previous-version\complete.txt'
+if (Test-Path (Join-Path $Src '.venv\Scripts\python.exe')) {
+    if (-not ((Test-Path $Marker) -and (Test-Path $Saved))) {
+        Say 'Keeping a copy of the installed version, in case the update does not work...'
+        try { & (Join-Path $Kit 'app\restore-previous.ps1') save -Root $Root -JarvisHome $JarvisHome | ForEach-Object { Say $_ } }
+        catch { Fail "The installed version could not be copied first, so nothing was changed: $($_.Exception.Message)" }
+    }
+    Get-Date | Out-File $Marker -Encoding ascii
+    $script:Updating = $true
+}
 New-Item -ItemType Directory -Force $Src | Out-Null
 Expand-Zip (Join-Path $Kit 'source\jarvis-source.zip') $Src
 Copy-Item (Join-Path $Kit 'wheels\*.whl') (Join-Path $Root 'cache\wheels') -Force
@@ -411,6 +434,8 @@ New-Shortcut (Join-Path $JarvisFolder 'Restart Jarvis.lnk') $conhost "--headless
 New-Shortcut (Join-Path $JarvisFolder 'Stop Jarvis.lnk') $conhost "--headless $ps `"$Root\jarvis-control.ps1`" stop" 7
 New-Shortcut (Join-Path $JarvisFolder 'Save Google setting (copy it first).lnk') $conhost `
     "--headless powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File `"$Root\save-google-setting.ps1`"" 7
+New-Shortcut (Join-Path $JarvisFolder 'Undo last Jarvis update.lnk') (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
+    "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$Root\restore-previous.ps1`" restore" 1
 New-Shortcut (Join-Path $JarvisFolder 'Uninstall Jarvis.lnk') (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
     "-NoProfile -ExecutionPolicy Bypass -File `"$Root\uninstall.ps1`"" 1
 # A proper installed app (2026-11-29): Start menu entry + Settings > Apps > Installed apps entry.
@@ -465,11 +490,17 @@ if (-not (Get-KeyOk) -and -not $Unattended) {
     }
 }
 
+function Complete-Update {
+    $Version | Out-File (Join-Path $Root 'version.txt') -Encoding ascii
+    Remove-Item $Marker -Force -ErrorAction SilentlyContinue
+}
 if ($NoStart) {
+    Complete-Update
     Say 'Setup finished (Jarvis not started: -NoStart).' 'Green'
     exit 0
 }
 if (-not (Get-KeyOk)) {
+    Complete-Update
     Write-Host ''
     Say 'Setup finished, but there is no NVIDIA key yet.' 'Yellow'
     Say "Paste your key into $keyFile, save it, then double-click the Jarvis icon on your Desktop."
@@ -488,6 +519,7 @@ if (-not (Test-JarvisUp)) {
     $why = if (Test-Path $status) { (Get-Content $status -Raw).Trim() } else { 'no status' }
     Fail "Jarvis didn't start: $why"
 }
+Complete-Update
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($edge) { Start-Process -FilePath $edge -ArgumentList "--app=$Url/" } else { Start-Process "$Url/" }

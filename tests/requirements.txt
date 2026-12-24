@@ -1,0 +1,11 @@
+# What the tests need (much less than Jarvis itself).
+click
+fastapi
+httpx
+openai
+psutil
+pydantic
+pypdf
+rich
+tomlkit
+tzdata
