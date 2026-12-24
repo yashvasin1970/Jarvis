@@ -3986,7 +3986,7 @@ index 360565c..9ecde76 100644
      }),
    ],
 diff --git a/pyproject.toml b/pyproject.toml
-index 8f48a5e..823a7b5 100644
+index 8f48a5e..75fb594 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -32,6 +32,7 @@ dependencies = [
@@ -3997,6 +3997,22 @@ index 8f48a5e..823a7b5 100644
      "httpx>=0.27",
      "openai>=1.30",
      "nvidia-ml-py>=12.560.30",
+@@ -240,6 +241,15 @@ git_describe_command = [
+ # Such builds can inject the real version via SETUPTOOLS_SCM_PRETEND_VERSION.
+ fallback_version = "0.0.0+unknown"
+ 
++# Local change (2026-12-24, security updates): litellm and vllm, optional parts Jarvis doesn't
++# install, would otherwise hold these two at versions with known problems.
++[tool.uv]
++override-dependencies = [
++    "filelock>=4.7 ; python_version >= '3.11'",
++    "filelock>=3.32.7 ; python_version < '3.11'",
++    "setuptools>=84.1",
++]
++
+ [tool.uv.sources]
+ openjarvis-rust = { path = "rust/crates/openjarvis-python" }
+ 
 diff --git a/src/openjarvis/__init__.py b/src/openjarvis/__init__.py
 index 2b87f32..2a0dc6c 100644
 --- a/src/openjarvis/__init__.py

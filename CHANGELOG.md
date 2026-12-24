@@ -2,6 +2,14 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.24.1]
+
+### Security
+- **Packages updated:** 15 packages had known security problems. 13 of them are fixed, among them the ones that load web
+  pages, open pictures and lock files. A few packages they depend on were updated too.
+- Two problems remain, in features Jarvis doesn't use: pillow's *ImageMath* (no fixed version exists yet) and
+  *transformers serve* (the fix doesn't fit with another package yet). The weekly check skips exactly these two.
+
 ## [2026.12.24]
 
 ### Added
@@ -15,7 +23,7 @@ What changed in Jarvis, newest first. Versions are dates.
   a key scanner, versioned releases, and the project's own code shown separately in `custom/`.
 
 ### Known issue
-- The first package check found 15 of 244 packages with known security problems. Updating them is the next step.
+- The first package check found 15 of 244 packages with known security problems. Updated in 2026.12.24.1.
 
 ### Fixed
 - **PC tools could not start on new installs** (since 9 December): three files were missing from the installer. Volume,

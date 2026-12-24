@@ -2,7 +2,7 @@
 
 | Phase | Work | State |
 |---|---|---|
-| 1 | Security and permissions | Partly: windows that ask first, key scan, package checks. Next: update the older packages the check found, then one permission page for all tools |
+| 1 | Security and permissions | Partly: windows that ask first, key scan, package checks. The packages it found were updated. Next: one permission page for all tools |
 | 2 | Multi-model routing | Done |
 | 3 | Advanced memory | Done |
 | 4 | Agent collaboration | Done: council, helpers, big jobs |

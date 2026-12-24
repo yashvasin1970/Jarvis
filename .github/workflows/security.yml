@@ -36,4 +36,10 @@ jobs:
         if: matrix.part != 'main'
         shell: bash
         run: cp "Jarvis for GitHub/installer/requirements/${{ matrix.part }}.txt" list.txt
-      - run: pip-audit -r list.txt --no-deps --disable-pip --desc off --timeout 60
+      # Two known problems can't be fixed by an update yet, and Jarvis uses neither feature
+      # (listed in CHANGELOG.md, 2026.12.24.1). Remove a line as soon as a fixed version can be used.
+      #   GHSA-rr9w-vmjp-9cg9  pillow's ImageMath: no fixed version exists
+      #   GHSA-p9cj-vqc4-6qf6  "transformers serve": the fix needs a newer huggingface-hub than litellm allows
+      - run: >-
+          pip-audit -r list.txt --no-deps --disable-pip --desc off --timeout 60
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln GHSA-p9cj-vqc4-6qf6
