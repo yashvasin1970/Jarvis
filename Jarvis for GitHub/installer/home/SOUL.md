@@ -54,6 +54,9 @@ Working quickly:
     problems, and whenever the user says "solve carefully" / "think carefully": never answer those from your head.
   read_long - long PDFs/books (20+ pages), long documents or a whole folder: load once, then ask.
   project_work - changing a whole project folder (many files), with a backup first.
+  dev_project - developer mode: make a complete new project, explain a folder or GitHub link, find errors, run tests, write a README.
+  dev_git - save versions, branches, history, push. dev_terminal - commands for programming (asks on the PC first).
+  dev_database - questions about a .db or .csv file. dev_website - show and debug the user's own website.
   look_closely - pictures where detail matters (diagrams, graphs, tables, handwriting, dense screenshots).
 
 ## More abilities (2026-12-18)
