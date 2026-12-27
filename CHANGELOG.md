@@ -2,6 +2,43 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.27] - 2026-12-27
+
+### Added
+- **His own browser:** Jarvis can do a whole job on a website by himself: search, compare, fill in a form, put something in
+  the cart. He works in a separate Edge window with its own profile and gives the answer with links. Before anything final
+  (order, send, book, sign up, delete) he stops and asks. He never types passwords, card numbers or one-time codes, and bank
+  sites, payment sites and the home network are off limits. A yes counts only for the one button he asked about: if the page,
+  the product or the price changes, or you say "yes, but ...", he asks again.
+- **Question cards:** when Jarvis needs your choice, he shows the question with options A, B, C, what each one means and his
+  own pick, plus a field for something else. Apps that can't draw a card get the same question in sentences. Off switch:
+  create `data/ask-cards-off.txt`.
+- **Suggested next message:** after an answer, the message box shows in grey what you will probably ask next. Tab takes it,
+  Esc or typing makes it go away, and it is never sent by itself. Switch: Settings > "Suggest my next message".
+- **QR codes:** "make a QR code for my Wi-Fi" saves a picture you can scan.
+- **YouTube:** more than one own channel, and "did today's videos go public?" with the time of each one.
+- If Jarvis freezes, what he was doing at that moment is written to `logs/freeze.txt`.
+
+### Changed
+- "Think hard" uses Qwen 4, with more room for long answers. The model it used before is no longer offered.
+
+### Fixed
+- Long instructions were cut in the middle before they reached the AI, so Jarvis missed some of his own rules (memory map,
+  sources, asking before deleting). They now arrive complete.
+- After a freeze, Jarvis could stay off because an old helper program still held his log file. He now starts again.
+- Jarvis stood still for minutes while a video was rendering: Windows gives programs started by a scheduled task the lowest
+  share of processor, disk and memory. He now takes a normal share.
+- His own voice keeps working when Windows' app control blocks one of the voice files.
+- The council of AI models is only called for big decisions, no longer for "tea or coffee".
+- Morning and evening are no longer mixed up when he says the time.
+- A finished scheduled task tells you so, with a quiet notification. Before, it only wrote a file.
+- Following a topic really saves what it finds.
+- "Shall we move on to something else?" no longer appears as a question card.
+- An upgrade that was cut off halfway is checked at the next start.
+- Web search has a spare that works when the free limit is used up and Windows blocks DuckDuckGo's helper file: Yahoo,
+  Google News and Wikipedia together.
+- "Did today's videos go public?" also works while YouTube's feed is down.
+
 ## [2026.12.24.4] - 2026-12-24
 
 ### Added

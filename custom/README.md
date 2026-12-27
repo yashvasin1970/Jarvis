@@ -3,8 +3,8 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 69, in [`new/`](new)
-- **Changed upstream files:** 74, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
+- **New files:** 83, in [`new/`](new)
+- **Changed upstream files:** 77, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
 These are copies for reading. The installer uses `installer/source/jarvis-source.zip`.
@@ -24,6 +24,8 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 |---|---|
 | [`AnswerTimer.test.tsx`](new/frontend/src/components/Chat/AnswerTimer.test.tsx) |  |
 | [`AnswerTimer.tsx`](new/frontend/src/components/Chat/AnswerTimer.tsx) |  |
+| [`AskCard.test.tsx`](new/frontend/src/components/Chat/AskCard.test.tsx) |  |
+| [`AskCard.tsx`](new/frontend/src/components/Chat/AskCard.tsx) |  |
 | [`ChatHeader.tsx`](new/frontend/src/components/Chat/ChatHeader.tsx) | Top bar of the chat |
 | [`CommandStrip.tsx`](new/frontend/src/components/Chat/CommandStrip.tsx) | Command center strip on the home screen |
 | [`HomeHud.tsx`](new/frontend/src/components/Chat/HomeHud.tsx) | Home screen in the command-center look |
@@ -43,10 +45,14 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 
 | File | What it does |
 |---|---|
+| [`askCard.test.ts`](new/frontend/src/lib/askCard.test.ts) |  |
+| [`askCard.ts`](new/frontend/src/lib/askCard.ts) | a question with options A, B, C at the end of an answer. |
 | [`chatControls.ts`](new/frontend/src/lib/chatControls.ts) | Edit a message and answer again |
 | [`chatSync.ts`](new/frontend/src/lib/chatSync.ts) | Continue a chat on the phone |
 | [`command.ts`](new/frontend/src/lib/command.ts) | Data for the Command center |
 | [`model-name.ts`](new/frontend/src/lib/model-name.ts) | Readable names for AI models |
+| [`nextMessage.test.ts`](new/frontend/src/lib/nextMessage.test.ts) |  |
+| [`nextMessage.ts`](new/frontend/src/lib/nextMessage.ts) | The grey suggestion in the message box |
 | [`screenAnswer.ts`](new/frontend/src/lib/screenAnswer.ts) | Answers about the screen |
 | [`toolLabels.ts`](new/frontend/src/lib/toolLabels.ts) | Readable names for tools |
 | [`voiceMode.ts`](new/frontend/src/lib/voiceMode.ts) | Voice conversation inside the app |
@@ -71,21 +77,30 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`answer_check.py`](new/src/openjarvis/server/answer_check.py) | Double-check hard answers with a second, different AI model. |
 | [`answer_plan.py`](new/src/openjarvis/server/answer_plan.py) | The live list of steps under an answer while Jarvis works on it. |
 | [`apps_page.html`](new/src/openjarvis/server/apps_page.html) | The page with mini apps Jarvis made |
+| [`ask_card.py`](new/src/openjarvis/server/ask_card.py) | Question cards |
 | [`attachments_router.py`](new/src/openjarvis/server/attachments_router.py) | Files added to a chat |
 | [`chat_context.py`](new/src/openjarvis/server/chat_context.py) | Two kinds of context for each chat message. |
 | [`chat_sync_router.py`](new/src/openjarvis/server/chat_sync_router.py) | Chats shared between the PC and the phone. |
 | [`command_router.py`](new/src/openjarvis/server/command_router.py) | Data for the Command center |
 | [`corrections.py`](new/src/openjarvis/server/corrections.py) | Learn permanently from the user's corrections. |
 | [`deep_trainer.py`](new/src/openjarvis/server/deep_trainer.py) | Jarvis's own neural network, trained on this PC from what worked. |
+| [`fair_share.py`](new/src/openjarvis/server/fair_share.py) | A normal share of the PC for Jarvis. |
 | [`lite_router.py`](new/src/openjarvis/server/lite_router.py) | Jarvis Lite (the phone app) controlling this PC and swapping files with it. |
 | [`memory_map.py`](new/src/openjarvis/server/memory_map.py) | Memory map. |
 | [`memory_map_page.html`](new/src/openjarvis/server/memory_map_page.html) | The memory map page |
 | [`model_router.py`](new/src/openjarvis/server/model_router.py) | Automatic model choice for each chat message, learned from the user. |
+| [`next_message.py`](new/src/openjarvis/server/next_message.py) | The grey suggestion in the message box |
 | [`screen_window_router.py`](new/src/openjarvis/server/screen_window_router.py) | The answer window for screen questions |
 | [`self_care.py`](new/src/openjarvis/server/self_care.py) | Jarvis looking after himself. |
 | [`skills_page.html`](new/src/openjarvis/server/skills_page.html) | The skills page |
 | [`startup_watchdog.py`](new/src/openjarvis/server/startup_watchdog.py) | a start-up watchdog for Jarvis's server. |
 | [`win_accept_fix.py`](new/src/openjarvis/server/win_accept_fix.py) | keep Jarvis's web server listening on Windows. |
+
+### `src/openjarvis/speech`
+
+| File | What it does |
+|---|---|
+| [`word_roles.py`](new/src/openjarvis/speech/word_roles.py) | Splits a sentence into words and says what each word does in it, for Jarvis's voice. |
 
 ### `src/openjarvis/tools`
 
@@ -94,6 +109,8 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`_zip_read.py`](new/src/openjarvis/tools/_zip_read.py) | Reads Office files, which are zip files inside |
 | [`jarvis_apps.py`](new/src/openjarvis/tools/jarvis_apps.py) | Connect apps the easy way |
 | [`jarvis_automations.py`](new/src/openjarvis/tools/jarvis_automations.py) | "When X happens, do Y" rules |
+| [`jarvis_browser.py`](new/src/openjarvis/tools/jarvis_browser.py) | web_task |
+| [`jarvis_browser_page.py`](new/src/openjarvis/tools/jarvis_browser_page.py) | Jarvis's own web browser |
 | [`jarvis_buddy.py`](new/src/openjarvis/tools/jarvis_buddy.py) | Floating buddy tools. |
 | [`jarvis_calls.py`](new/src/openjarvis/tools/jarvis_calls.py) | Rings the phone with news and reports missed calls |
 | [`jarvis_capable.py`](new/src/openjarvis/tools/jarvis_capable.py) | Six abilities that bring Jarvis closer to the top AI models, on the free NVIDIA models. |
@@ -111,8 +128,10 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`jarvis_phone.py`](new/src/openjarvis/tools/jarvis_phone.py) | Controls an Android phone |
 | [`jarvis_self_coin_flip.py`](new/src/openjarvis/tools/jarvis_self_coin_flip.py) | Flips a coin |
 | [`jarvis_self_days_until.py`](new/src/openjarvis/tools/jarvis_self_days_until.py) | Counts the days until a date |
-| [`jarvis_self_follow_topic.py`](new/src/openjarvis/tools/jarvis_self_follow_topic.py) | Follow Topic Tool — track evolving topics with persistent markdown notebooks. |
+| [`jarvis_self_follow_topic.py`](new/src/openjarvis/tools/jarvis_self_follow_topic.py) | follow_topic |
+| [`jarvis_self_network_status.py`](new/src/openjarvis/tools/jarvis_self_network_status.py) |  |
 | [`jarvis_self_pick_random.py`](new/src/openjarvis/tools/jarvis_self_pick_random.py) | Picks one of several options |
+| [`jarvis_self_qr.py`](new/src/openjarvis/tools/jarvis_self_qr.py) | jarvis_self_qr |
 | [`jarvis_self_reflect.py`](new/src/openjarvis/tools/jarvis_self_reflect.py) | Looks back at how recent work went |
 | [`jarvis_self_roll_dice.py`](new/src/openjarvis/tools/jarvis_self_roll_dice.py) | Rolls dice |
 | [`jarvis_self_system.py`](new/src/openjarvis/tools/jarvis_self_system.py) | Shows processor, memory and disk use |
@@ -146,6 +165,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `frontend/src/components/setup/SourceConnectFlow.tsx`
 - `frontend/src/index.css`
 - `frontend/src/lib/api.ts`
+- `frontend/src/lib/message-text.ts`
 - `frontend/src/lib/sse.ts`
 - `frontend/src/lib/store.ts`
 - `frontend/src/lib/tts.ts`
@@ -166,6 +186,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `src/openjarvis/agents/monitor_operative.py`
 - `src/openjarvis/agents/orchestrator.py`
 - `src/openjarvis/agents/tool_resolver.py`
+- `src/openjarvis/cli/__main__.py`
 - `src/openjarvis/cli/daemon_cmd.py`
 - `src/openjarvis/cli/serve.py`
 - `src/openjarvis/core/config.py`
@@ -190,6 +211,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `src/openjarvis/server/routes.py`
 - `src/openjarvis/speech/faster_whisper.py`
 - `src/openjarvis/speech/kokoro_tts.py`
+- `src/openjarvis/tools/__init__.py`
 - `src/openjarvis/tools/file_read.py`
 - `src/openjarvis/tools/mcp_adapter.py`
 - `src/openjarvis/tools/pdf_tool.py`

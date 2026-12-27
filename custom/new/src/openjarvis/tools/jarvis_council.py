@@ -20,11 +20,12 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 ROOT = Path(__file__).resolve().parents[4]
 LOG = ROOT / "logs" / "council.log"
-# three different brains (GLM was too slow in the 12-17 speed test: 186 s); Lightning steps in if one is down
-MEMBERS = ("nvidia/nemotron-3-ultra-550b-a55b", "qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b")
-SPARE = "nvidia/nemotron-3.5-lightning-30b-a3b"
-NAMES = {"nvidia/nemotron-3-ultra-550b-a55b": "Nemotron Ultra", "qwen/qwen4-35b-a3b": "Qwen",
-         "nvidia/nemotron-3.5-super-vl-120b-a12b": "Nemotron Super", SPARE: "Nemotron Lightning",
+# three different brains (GLM was too slow in the 12-17 speed test: 186 s); the first one also sums up. Nano steps in if one
+# is down. (2026-12-25: Nemotron Ultra is no longer open to this NVIDIA account; Lightning took its chair at the table.)
+MEMBERS = ("qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b")
+SPARE = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+NAMES = {"qwen/qwen4-35b-a3b": "Qwen", "nvidia/nemotron-3.5-super-vl-120b-a12b": "Nemotron Super",
+         "nvidia/nemotron-3.5-lightning-30b-a3b": "Nemotron Lightning", SPARE: "Nemotron Nano",
          "gemini-3.8-flash": "Google Gemini", "gpt-5.4": "OpenAI GPT"}
 # 2026-12-18: the user's own API keys add outside models to the council (when the key is saved and has credit)
 CLOUD_MEMBERS = (("GEMINI_API_KEY", "gemini-3.8-flash"), ("OPENAI_API_KEY", "gpt-5.4"))
@@ -111,7 +112,7 @@ def council(question: str, context: str = "") -> str:
     try:
         final = _ask(MEMBERS[0], CHAIR_PROMPT, f"QUESTION: {question}\n\nPANEL:\n{panel}", max_tokens=3000)
     except Exception:  # noqa: BLE001
-        final = _ask(SPARE, CHAIR_PROMPT, f"QUESTION: {question}\n\nPANEL:\n{panel}", max_tokens=3000)
+        final = _ask(MEMBERS[1], CHAIR_PROMPT, f"QUESTION: {question}\n\nPANEL:\n{panel}", max_tokens=3000)
     who = ", ".join(NAMES.get(m, m) for m in views)
     _log(f"{len(views)} advisers ({who}) in {time.time() - t0:.0f} s: {question[:100]!r}")
     return f"{final}\n\n(Asked a council of {len(views)} AI models: {who}.)"
@@ -126,12 +127,12 @@ class AskCouncilTool(BaseTool):
         return ToolSpec(
             name="ask_council",
             description=(
-                "Ask a council of three different AI models (Nemotron Ultra, Qwen, Nemotron Super) and get one combined "
-                "answer showing where they agree and differ, with a recommendation. Use it for big decisions and "
-                "opinion questions ('should I...', 'X or Y?', 'which is better for me', career/study/purchase "
-                "choices), or when the user says 'ask the council' / 'what do other AIs think'. Not for simple "
-                "facts or PC commands. Pass what you know about the user that matters in 'context'. Give the "
-                "user the result as it is."),
+                "Ask a council of three different AI models (Qwen, Nemotron Super, Nemotron Lightning) and get one combined "
+                "answer showing where they agree and differ, with a recommendation. Takes about 30 seconds. Use it for "
+                "BIG decisions only (career, studies, money, a costly purchase), or when the user says 'ask the "
+                "council' / 'what do other AIs think'. Never for small everyday choices (tea or coffee, a film, food, "
+                "clothes), simple facts or PC commands: answer those yourself at once. Pass what you know about the "
+                "user that matters in 'context'. Give the user the result as it is."),
             parameters={"type": "object", "properties": {
                 "question": {"type": "string", "description": "the decision or question, in full"},
                 "context": {"type": "string", "description": "relevant facts about the user (studies, goals...)"}},

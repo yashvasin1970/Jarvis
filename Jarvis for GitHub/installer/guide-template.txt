@@ -39,6 +39,24 @@ WHAT YOU CAN ASK
      Daily tasks run only while Jarvis is running. Each run's answer is saved
      in the "Scheduled task results" folder here.
 
+  His own browser - Jarvis does a whole job on a website by himself:
+    "Go to books.toscrape.com and find the cheapest travel book."
+    "Find a 65 W charger under 2000 rupees on Amazon with good reviews and put it in the cart."
+    "Fill in the form at (web address): name ..., email ..., second Saturday."
+  A second browser window opens and you can watch him read, click, type and compare. The
+  answer comes with links. Longer jobs go on in the background; ask "how is the browser job
+  going?" or say "stop" at any time.
+    - Before anything final (place an order, send, book, sign up, delete) he stops and asks
+      you with a card. Nothing is pressed until you choose "Yes, press it".
+    - He never types passwords, card numbers or one-time codes. When a site wants you to
+      sign in, do it yourself in his window and tell him you're done. He stays signed in there.
+    - Bank and payment sites, and other devices in your home network, are off limits.
+    - What he reads on the pages goes to NVIDIA's AI, like your chats.
+
+  When he needs your choice, he asks with a card: the question, options A, B, C with what each
+  one means, and his own pick marked "Recommended". Click one, or type or say something else
+  in the last row. The phone app shows the same cards; the voice pop-up says them.
+
   Helpers - Jarvis makes his own little AI for a repetitive job:
     "Make a helper that every weekday at 7am saves today's weather and top news to a
      note in my JARVIS folder."

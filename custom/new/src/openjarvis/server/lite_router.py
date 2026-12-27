@@ -27,6 +27,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
+from openjarvis.server import ask_card
+
 router = APIRouter(prefix="/v1/lite", tags=["lite"])
 
 _CODE_FILE = Path(__file__).resolve().parents[4] / "jarvis-lite" / "ACCESS-CODE.txt"
@@ -277,7 +279,7 @@ async def chat(request: Request):
         role = m.get("role")
         text = str(m.get("content") or "").strip()
         if role in ("user", "assistant") and text:
-            msgs.append({"role": role, "content": text[:6000]})
+            msgs.append({"role": role, "content": ask_card.clip(text, 6000)})
     if not msgs or msgs[-1]["role"] != "user":
         raise HTTPException(status_code=400, detail="no question")
     note = _PHONE_NOTE + ("\n" + _CALL_NOTE if body.get("call") else "")     # a spoken call: short, natural turns
@@ -293,10 +295,11 @@ async def chat(request: Request):
     port = request.url.port or 8000
     started = time.time() * 1000 - 2000
     url = f"http://127.0.0.1:{port}/v1/chat/completions"
+    cards = bool(body.get("cards")) and not body.get("call")     # this phone app can draw a question with options (2026-12-25)
     if body.get("steps") and not body.get("call"):
         async def lines():
             async with httpx.AsyncClient(timeout=300) as client:
-                async with client.stream("POST", url, json={"model": model, "messages": msgs, "stream": True, "live_steps": True}) as r:
+                async with client.stream("POST", url, json={"model": model, "messages": msgs, "stream": True, "live_steps": True, "cards": cards}) as r:
                     r.raise_for_status()
                     async for line in r.aiter_lines():
                         yield line
@@ -304,7 +307,7 @@ async def chat(request: Request):
                                  headers={"Cache-Control": "no-cache"})
     try:
         async with httpx.AsyncClient(timeout=300) as client:
-            r = await client.post(url, json={"model": model, "messages": msgs, "stream": False})
+            r = await client.post(url, json={"model": model, "messages": msgs, "stream": False, "cards": cards})
         r.raise_for_status()
         reply = (r.json()["choices"][0]["message"].get("content") or "").strip()
     except Exception as exc:  # noqa: BLE001

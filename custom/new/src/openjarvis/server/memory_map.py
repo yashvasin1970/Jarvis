@@ -343,10 +343,16 @@ def seed() -> int:
                     "seed:plans", "You", "preparing for")
     except (OSError, ValueError):
         pass
-    cid = _setting("YOUTUBE_CHANNEL")
-    if cid:
-        put("project", "YouTube channel", f"Their channel (id {cid}); Jarvis tracks views and ideas",
-            "seed:pc", "You", "runs")
+    cids = [c.strip() for c in _setting("YOUTUBE_CHANNEL").split(",") if c.strip()]      # one id, or several with commas
+    if cids:
+        said = (f"Their channel (id {cids[0]})" if len(cids) == 1 else
+                f"Their {len(cids)} channels (ids {', '.join(cids)})") + "; Jarvis tracks views and ideas"
+        with _lock, _con() as c:             # put() only adds: the sentence about the channels before would stay next to it
+            row = _find(c, "YouTube channel")
+            if row and said not in (row["details"] or ""):
+                rest = re.sub(r"Their (?:channel|\d+ channels) \(ids? [^)]*\); Jarvis tracks views and ideas(?:; )?", "", row["details"] or "")
+                c.execute("update nodes set details=? where id=?", (rest.removesuffix("; "), row["id"]))
+        put("project", "YouTube channel", said, "seed:pc", "You", "runs")
     put("project", "Jarvis", "Their own AI assistant on this PC (voice, tools, memory) plus Jarvis Lite on the "
         "phone", "seed:pc", "You", "built")
     home, desk = Path.home(), Path.home() / "OneDrive" / "Desktop"

@@ -12,6 +12,9 @@ $StatusFile = Join-Path $LogDir 'status.txt'
 # jarvis.exe launcher that uv writes for each PC (Smart App Control blocks such new .exe files).
 $Jarvis    = Join-Path $Root 'src\.venv\Scripts\python.exe'
 $Desktop   = [Environment]::GetFolderPath('Desktop')
+# 2026-12-25: Windows runs a scheduled task, and all it starts, with LOW disk and memory priority. While a video was
+# rendering Jarvis then stood still for minutes. This gives this script a normal share; what it starts inherits it.
+try { & $Jarvis -I (Join-Path $Root 'src\src\openjarvis\server\fair_share.py') $PID 2>&1 | Out-Null } catch { }
 # Values from JARVIS-SETTINGS.txt next to this script (lines like PORT=8000; # = comment).
 function Get-JarvisSetting([string] $name, [string] $default = '') {
     $f = Join-Path $Root 'JARVIS-SETTINGS.txt'
@@ -36,11 +39,12 @@ $h = Get-JarvisSetting 'JARVIS_HOME' ''; if ($h) { $env:OPENJARVIS_HOME = $h }
 # 2026-11-04 with this account's free key: all answer and use tools correctly. (kimi-k2.6 and
 # nemotron-3-super returned "Not found for account".) 2026-11-24: bolt-e4b added first - with
 # Jarvis's real prompt it took ~1-3 s per step against ~20 s for super-vl on the free tier.
+# 2026-12-25: nemotron-3-ultra-550b returned "Not found for account" too; Qwen 4 took its place.
 $Models = @(
     'nvidia/nemotron-3.5-bolt-e4b',
     'nvidia/nemotron-3.5-super-vl-120b-a12b',
     'nvidia/nemotron-3.5-lightning-30b-a3b',
-    'nvidia/nemotron-3-ultra-550b-a55b'
+    'qwen/qwen4-35b-a3b'
 )
 
 New-Item -ItemType Directory -Force $LogDir | Out-Null
@@ -281,20 +285,34 @@ function Stop-JarvisTree([int] $parentId, [datetime] $since) {
     }
 }
 
+# 2026-12-25: when Jarvis hung and was restarted, a helper left over from the old server could still hold the log file.
+# That error ended this script, so Jarvis stayed off. Now it waits for the file, or writes to another one this time.
+function Move-OldLog([string] $path) {
+    for ($i = 0; $i -lt 15 -and (Test-Path $path); $i++) {
+        try { Move-Item -Force -ErrorAction Stop $path ($path -replace '\.((err\.)?log)$', '.previous.$1') } catch { Start-Sleep -Seconds 2 }
+    }
+    if (Test-Path $path) { return ($path -replace '\.((err\.)?log)$', ".$(Get-Date -Format 'HHmmss').`$1") }
+    return $path
+}
+
 # --- Run the server; restart it if it crashes (max 5 quick crashes) -----------
 $crashes = @()
 while ($true) {
     Start-Ollama
-    $log = Join-Path $LogDir 'jarvis-server.log'
-    if (Test-Path $log) { Move-Item -Force $log (Join-Path $LogDir 'jarvis-server.previous.log') }
+    $log = Move-OldLog (Join-Path $LogDir 'jarvis-server.log')
     # 2026-11-29: keep the last run's error log too (it explains why a restart was needed).
-    $errLog = Join-Path $LogDir 'jarvis-server.err.log'
-    if (Test-Path $errLog) { Move-Item -Force $errLog (Join-Path $LogDir 'jarvis-server.previous.err.log') }
+    $errLog = Move-OldLog (Join-Path $LogDir 'jarvis-server.err.log')
     Set-Status 'Starting Jarvis...'
     $started = Get-Date
-    $p = Start-Process -FilePath $Jarvis -ArgumentList @('-P', '-m', 'openjarvis.cli', 'serve') -WorkingDirectory $Root `
-        -RedirectStandardOutput $log -RedirectStandardError (Join-Path $LogDir 'jarvis-server.err.log') `
-        -NoNewWindow -PassThru
+    try {
+        $p = Start-Process -FilePath $Jarvis -ArgumentList @('-P', '-m', 'openjarvis.cli', 'serve') -WorkingDirectory $Root `
+            -RedirectStandardOutput $log -RedirectStandardError $errLog -NoNewWindow -PassThru
+    } catch {                                              # e.g. the PC is out of memory for a moment
+        Write-HealLog "Jarvis couldn't be started ($($_.Exception.Message)); trying again in 30 seconds."
+        Set-Status 'Jarvis could not start; trying again in 30 seconds...'
+        Start-Sleep -Seconds 30
+        continue
+    }
     $null = $p.Handle   # keeps the handle so ExitCode is available later
     $p.Id | Out-File -FilePath (Join-Path $LogDir 'jarvis-server.pid') -Encoding ascii
     $up = $false

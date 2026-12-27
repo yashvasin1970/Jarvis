@@ -9,3 +9,4 @@ pypdf
 rich
 tomlkit
 tzdata
+websockets

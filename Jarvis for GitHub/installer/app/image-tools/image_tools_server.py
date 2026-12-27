@@ -1033,9 +1033,29 @@ def _ago(when) -> str:
     return "just now"
 
 
+def _yt_local(published: str):
+    """When a video went public, on this PC's clock (the feed gives it in UTC); None if the feed doesn't say."""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat((published or "").replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return None
+
+
+def _yt_age(published: str) -> str:
+    """'26 Dec 2026, 18:05 (3 hours ago)'; the time only while it matters (younger than two days)."""
+    from datetime import datetime, timedelta
+
+    when = _yt_local(published)
+    if when is None:
+        return published
+    young = datetime.now().astimezone() - when < timedelta(days=2)
+    return (f"{when:%d %b %Y, %H:%M}" if young else f"{when:%d %b %Y}") + f" ({_ago(when)})"
+
+
 def tool_youtube_latest(channel: str, count: int = 5) -> str:
     import xml.etree.ElementTree as ET
-    from datetime import datetime
 
     cid = _yt_channel_id(channel)
     if not cid:
@@ -1053,13 +1073,8 @@ def tool_youtube_latest(channel: str, count: int = 5) -> str:
         pub = e.findtext("a:published", default="", namespaces=ns)
         stats = e.find("m:group/m:community/m:statistics", ns)
         views = stats.get("views") if stats is not None else None
-        try:
-            when = datetime.fromisoformat(pub.replace("Z", "+00:00"))
-            age = f"{when:%d %b %Y} ({_ago(when)})"
-        except ValueError:
-            age = pub
         kind = "Short" if "/shorts/" in link else "video"
-        rows.append(f"{len(rows) + 1}. {title} - {kind}, published {age}"
+        rows.append(f"{len(rows) + 1}. {title} - {kind}, published {_yt_age(pub)}"
                     + (f", {int(views):,} views" if views and views.isdigit() else "") + f" - {link}")
     if not rows:
         return f"{name} has no public videos."
@@ -1067,8 +1082,9 @@ def tool_youtube_latest(channel: str, count: int = 5) -> str:
             + "\nTo play one, open its link with open_website. Don't read the links aloud.")
 
 
-# ---- YouTube studio (2026-12-06, "add all": a helper for the user's own channel) -----------------
-# The channel is remembered as YOUTUBE_CHANNEL in JARVIS-SETTINGS.txt. Views come from the channel's
+# ---- YouTube studio (2026-12-06, "add all": a helper for the user's own channels) ----------------
+# The channels are remembered as YOUTUBE_CHANNEL in JARVIS-SETTINGS.txt: one id, or several with commas
+# between them (2026-12-26: people have more than one). Times and views come from each channel's
 # public feed (latest 15 uploads; no API key); each check is kept in data\youtube-stats.json so
 # Jarvis can say how much each video grew since last time. Scripts are saved in Desktop\JARVIS\YouTube.
 YT_STATS = ROOT / "data" / "youtube-stats.json"
@@ -1087,7 +1103,8 @@ def _yt_setting(name: str, value: str | None = None) -> str:
     else:
         if value is None:
             return ""
-        lines += ["", "# YOUTUBE_CHANNEL - the user's own YouTube channel (set by Jarvis when asked).", f"{name}={value}"]
+        lines += ["", "# YOUTUBE_CHANNEL - the user's own YouTube channels, commas between them (set by Jarvis when asked).",
+                  f"{name}={value}"]
     f.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return value
 
@@ -1104,25 +1121,127 @@ def _yt_feed(cid: str) -> tuple[str, list[dict]]:
         link = e.find("a:link", ns)
         vids.append({"id": e.findtext("yt:videoId", default="", namespaces=ns),
                      "title": e.findtext("a:title", default="", namespaces=ns),
-                     "published": e.findtext("a:published", default="", namespaces=ns)[:10],
+                     "published": e.findtext("a:published", default="", namespaces=ns),
                      "views": int(st.get("views")) if st is not None and (st.get("views") or "").isdigit() else 0,
                      "likes": int(rt.get("count")) if rt is not None and (rt.get("count") or "").isdigit() else 0,
                      "short": "/shorts/" in (link.get("href") if link is not None else "")})
     return feed.findtext("a:title", default="your channel", namespaces=ns), vids
 
 
+def _yt_own() -> list[str]:
+    """The ids of the user's own channels (an id needs no look-up; a @handle typed in by hand works too)."""
+    parts = [p.strip() for p in _yt_setting("YOUTUBE_CHANNEL").split(",") if p.strip()]
+    return list(dict.fromkeys(_yt_channel_id(p) or p for p in parts))
+
+
+def _yt_ask(path: str, body: dict, only: str) -> dict:
+    """YouTube's own small data answers (what its web page asks for); `only` = the fields wanted."""
+    data = {"context": {"client": {"clientName": "WEB", "clientVersion": "2.20251220.00.00", "hl": "en", "gl": "IN"}}, **body}
+    req = urllib.request.Request(f"https://www.youtube.com/youtubei/v1/{path}?prettyPrint=false", data=json.dumps(data).encode(),
+                                 headers={**_YT_HEADERS, "content-type": "application/json", "x-goog-fieldmask": only})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _yt_every(x, key: str) -> list:
+    """Every `key` in an answer, wherever it sits."""
+    if isinstance(x, list):
+        return [v for y in x for v in _yt_every(y, key)]
+    if not isinstance(x, dict):
+        return []
+    return [v for k, y in x.items() for v in ([y] if k == key else _yt_every(y, key))]
+
+
+def _yt_list(cid: str) -> tuple[str, list[dict]]:
+    """The spare when the feed is down (it was, for a whole morning on 26 Dec): the channel's list of uploads."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timezone
+
+    row = "metadata.lockupMetadataViewModel(title.content,metadata.contentMetadataViewModel.metadataRows.metadataParts.text.content)"
+    d = _yt_ask("browse", {"browseId": "VLUU" + cid[2:]}, "contents.twoColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer."
+                f"contents.itemSectionRenderer.contents.lockupViewModel(contentId,{row})")
+    rows = [v for v in _yt_every(d, "lockupViewModel") if v.get("contentId")][:15]
+    if not rows:
+        raise ValueError("no list")
+
+    def one(v: dict) -> dict:             # the list only says "3 hours ago": the exact minute comes from the video itself
+        title = str((_yt_every(v, "title") or [{}])[0].get("content", ""))
+        try:
+            p = _yt_ask("player", {"videoId": v["contentId"]}, "microformat.playerMicroformatRenderer(publishDate,ownerChannelName),"
+                        "videoDetails(lengthSeconds,viewCount)")
+        except Exception:  # noqa: BLE001
+            p = {}
+        def first(key: str) -> str:
+            return str((_yt_every(p, key) or [""])[0])
+        views, long, when = first("viewCount"), first("lengthSeconds"), _yt_local(first("publishDate"))
+        when = when.astimezone(timezone.utc).isoformat() if when else ""       # written like the feed writes it
+        return {"id": v["contentId"], "title": title, "published": when, "views": int(views) if views.isdigit() else 0,
+                "likes": 0, "short": long.isdigit() and int(long) <= 60, "owner": first("ownerChannelName")}
+
+    with ThreadPoolExecutor(5) as pool:
+        vids = list(pool.map(one, rows))
+    if not vids[0]["published"]:         # the newest one's day decides "did it go public today": never guess it
+        raise ValueError("no dates")
+    return next((v["owner"] for v in vids if v["owner"]), "your channel"), [v for v in vids if v["published"]]
+
+
+def _yt_read(cid: str) -> tuple[str, list[dict], str]:
+    """(name, videos, what went wrong): one channel that can't be read must not hide the others."""
+    why = ""
+    for pause in (1, 0):                       # YouTube's feeds fail now and then: a second try helps
+        try:
+            return (*_yt_feed(cid), "")
+        except Exception as exc:  # noqa: BLE001
+            why = exc.__class__.__name__
+            time.sleep(pause)
+    try:
+        return (*_yt_list(cid), "")
+    except Exception:  # noqa: BLE001
+        pass
+    return cid, [], f"Couldn't read the channel {cid} right now ({why}); try again in a moment."
+
+
+def _yt_today(name: str, vids: list[dict]) -> str:
+    """What one channel made public today and yesterday (days on this PC's clock), and the newest one before that."""
+    from datetime import datetime, timedelta
+
+    today = datetime.now().date()
+    days: dict = {today: [], today - timedelta(days=1): []}
+    before = ""
+    for v in sorted(vids, key=lambda v: v["published"], reverse=True):
+        when = _yt_local(v["published"])
+        kind = "Short" if v["short"] else "video"
+        if when and when.date() in days:
+            days[when.date()].append(f"- {when:%H:%M}: {v['title']} ({kind}, {v['views']:,} views)")
+        elif when and when.date() < today and not before:
+            before = f"\nThe newest before that: {v['title']} ({kind}), {_yt_age(v['published'])}"
+    new, old = days.values()
+    return (f"Channel {name}: " + (f"{len(new)} went public today:\n" + "\n".join(new) if new else "nothing went public today.")
+            + ("\nYesterday:\n" + "\n".join(old) if old else "\nYesterday: nothing.")
+            + (before or ("\nIt has no public videos at all yet." if not vids else "" if len(vids) < 15 else
+                          "\n(YouTube's list holds only the latest 15 videos, so there may be more.)")))
+
+
 def tool_youtube_studio(action: str = "stats", channel: str = "", title: str = "", text: str = "") -> str:
     import time as _t
     from datetime import datetime
 
-    action = (action or "stats").lower()
-    if action == "set_channel":
-        cid = _yt_channel_id(channel)
+    action, channel = (action or "").strip().lower() or "stats", (channel or "").strip()
+    if action in ("set_channel", "add_channel"):
+        cid = _yt_channel_id(channel) if channel else None
         if not cid:
             return f"Couldn't find the channel '{channel}'. Ask the user for its link (youtube.com/@...)."
-        name, _ = _yt_feed(cid)
-        _yt_setting("YOUTUBE_CHANNEL", cid)
-        return f"Saved: the user's channel is {name}. Now 'stats' and 'ideas' use it."
+        name, _, why = _yt_read(cid)
+        if why:
+            return f"Found the channel, but nothing is saved yet. {why}"
+        had = _yt_own()
+        own = [cid] if action == "set_channel" else list(dict.fromkeys([*had, cid]))
+        _yt_setting("YOUTUBE_CHANNEL", ",".join(own))
+        gone = len(set(had) - set(own))
+        return (f"Saved: {name} (youtube.com/channel/{cid}) is " + ("the user's only channel" if len(own) == 1 else
+                f"one of the user's {len(own)} channels") + " now; 'today', 'stats' and 'ideas' use "
+                + ("it." if len(own) == 1 else "all of them.")
+                + (f" It replaced {gone} saved before; use add_channel to keep several." if gone else ""))
     if action == "save_script":
         if not text.strip():
             return "Write the script first, then call save_script with title and text."
@@ -1136,40 +1255,70 @@ def tool_youtube_studio(action: str = "stats", channel: str = "", title: str = "
         except OSError:
             pass
         return f"Script saved and opened: {f}. Tell the user briefly."
-    cid = _yt_setting("YOUTUBE_CHANNEL") or (_yt_channel_id(channel) if channel else "")
-    if not cid:
-        return ("I don't know the user's channel yet. Ask for its name or link, then call youtube_studio with "
-                "action 'set_channel'.")
-    try:
-        name, vids = _yt_feed(cid)
-    except Exception as exc:  # noqa: BLE001
-        return f"Couldn't read the channel right now ({exc.__class__.__name__}); try again in a moment."
-    if not vids:
-        return f"{name} has no public videos yet."
+
+    def bare(s: str) -> str:
+        return re.sub(r"[\W_]+", "", s.lower())
+
+    own, note = _yt_own(), ""
+    one = "" if bare(channel) in ("", "all", "both", "mine", "own", "mychannel", "mychannels") else channel
+    if not own and not one:
+        return ("I don't know the user's channels yet. Ask for their names or links, then call youtube_studio with "
+                "action 'add_channel' for each.")
+    read = {cid: _yt_read(cid) for cid in own}
+    if one:             # among his own by name first: the handle that fits the name may be somebody else's channel
+        own = [cid for cid in own if cid in one or (bare(one) and bare(one) in bare(read[cid][0]))]
+        if not own:
+            cid = _yt_channel_id(one)
+            # one of his own that can't be read has no name to compare: it may be the one that was meant
+            down = "".join("\n" + r[2] for r in read.values() if r[2]) if cid not in read else ""
+            if not cid:
+                return f"Couldn't find the channel '{one}'. " + (
+                    f"It may be one of the user's own that can't be read now:{down}" if down else
+                    "Ask the user for its link (youtube.com/@...).")
+            if cid not in read:
+                read[cid], note = _yt_read(cid), down + "\n(This is not one of the user's saved channels; add_channel saves it.)"
+            own = [cid]
+    note = "".join("\n" + read[cid][2] for cid in own if read[cid][2]) + note
+    good = [read[cid][:2] for cid in own if not read[cid][2]]
+    if not good:
+        return note.strip()
+    if action == "today":
+        return ("\n\n".join(_yt_today(name, vids) for name, vids in good) + note
+                + f"\n\nNow it is {datetime.now():%H:%M on %A %d %B}. Only public videos can be seen this way: a video that is "
+                "missing here is not public yet, or still private or scheduled (or it went public only minutes ago). "
+                "Answer the user in one or two spoken sentences, with the times.")
+    note = "".join(f"\n{name} has no public videos yet." for name, vids in good if not vids) + note
+    good = [(name, vids) for name, vids in good if vids]
+    if not good:
+        return note.strip()
     hist = json.loads(YT_STATS.read_text(encoding="utf-8")) if YT_STATS.exists() else []
-    prev = next((h for h in reversed(hist) if _t.time() - h["at"] > 6 * 3600), None)
-    hist.append({"at": _t.time(), "views": {v["id"]: v["views"] for v in vids}})
+    past = [h for h in reversed(hist) if _t.time() - h["at"] > 6 * 3600]
+    hist.append({"at": _t.time(), "views": {v["id"]: v["views"] for _, vids in good for v in vids}})
     YT_STATS.parent.mkdir(parents=True, exist_ok=True)
     YT_STATS.write_text(json.dumps(hist[-120:]), encoding="utf-8")
     if action == "ideas":
-        top = sorted(vids, key=lambda v: -v["views"])
-        return (f"Channel {name}: its latest {len(vids)} uploads by views (best first):\n"
-                + "\n".join(f"- {v['title']} ({'Short' if v['short'] else 'video'}, {v['views']:,} views, "
-                            f"{v['likes']:,} likes, {v['published']})" for v in top)
+        return ("\n\n".join(
+                    f"Channel {name}: its latest {len(vids)} uploads by views (best first):\n"
+                    + "\n".join(f"- {v['title']} ({'Short' if v['short'] else 'video'}, {v['views']:,} views, "
+                                f"{v['likes']:,} likes, {_yt_age(v['published'])})"
+                                for v in sorted(vids, key=lambda v: -v["views"])) for name, vids in good) + note
                 + "\nSuggest new video ideas (with catchy titles and a hook) that build on what got the most views, "
                 "and say why. Offer to write a script (then save it with save_script).")
-    total = sum(v["views"] for v in vids)
-    lines = []
-    for v in vids[:10]:
-        grew = ""
-        if prev and v["id"] in prev["views"]:
-            d = v["views"] - prev["views"][v["id"]]
-            grew = f", +{d:,} since {datetime.fromtimestamp(prev['at']):%a %d %b}" if d else ", no change"
-        lines.append(f"- {v['title']}: {v['views']:,} views, {v['likes']:,} likes ({v['published']}{grew})")
-    best = max(vids, key=lambda v: v["views"])
-    return (f"Channel {name} - latest {len(vids)} uploads have {total:,} views in all. Best: '{best['title']}' "
-            f"({best['views']:,}).\n" + "\n".join(lines)
-            + ("" if prev else "\n(First check saved - next time I can say how much each video grew.)")
+    parts, compared = [], False
+    for name, vids in good:
+        lines = []
+        for v in vids[:10]:
+            grew = ""
+            prev = next((h for h in past if v["id"] in h["views"]), None)     # the last check that had this channel
+            if prev:
+                d, compared = v["views"] - prev["views"][v["id"]], True
+                grew = f", {d:+,} since {datetime.fromtimestamp(prev['at']):%a %d %b}" if d else ", no change"
+            lines.append(f"- {v['title']}: {v['views']:,} views, {v['likes']:,} likes ({_yt_age(v['published'])}{grew})")
+        best = max(vids, key=lambda v: v["views"])
+        parts.append(f"Channel {name} - latest {len(vids)} uploads have {sum(v['views'] for v in vids):,} views in all. "
+                     f"Best: '{best['title']}' ({best['views']:,}).\n" + "\n".join(lines))
+    return ("\n\n".join(parts) + note
+            + ("" if compared else "\n(First check saved - next time I can say how much each video grew.)")
             + "\nSummarise for the user in two or three spoken sentences.")
 
 
@@ -1662,13 +1811,15 @@ TOOLS = {
     ),
     "youtube_studio": (
         tool_youtube_studio,
-        "Helper for the USER'S OWN YouTube channel: action 'stats' (views and likes of their latest uploads and how "
-        "much each grew since the last check), 'ideas' (their uploads ranked by views, to suggest new video ideas and "
-        "titles that build on what works), 'save_script' (save a script you wrote: title + text, in "
-        "JARVIS\\YouTube) and 'set_channel' (remember their channel: name, @handle or link). For other people's "
-        "channels use youtube_latest.",
-        {"action": {"type": "string", "enum": ["stats", "ideas", "save_script", "set_channel"]},
-         "channel": {"type": "string", "description": "For set_channel: the channel name, @handle or link."},
+        "Helper for the USER'S OWN YouTube channels (all of them). Action 'today' answers 'did today's videos go "
+        "public', 'are my videos up', 'what did I post today': what went public today with the time, yesterday and before. "
+        "'stats': views and likes of the latest uploads and how much each grew since the last check. 'ideas': the "
+        "uploads ranked by views, to suggest new video ideas and titles that build on what works. 'save_script': save "
+        "a script you wrote (title + text, in JARVIS\\YouTube). 'add_channel': remember one more of the user's channels; "
+        "'set_channel': forget the saved ones and keep only this one. For other people's channels use youtube_latest.",
+        {"action": {"type": "string", "enum": ["today", "stats", "ideas", "save_script", "add_channel", "set_channel"]},
+         "channel": {"type": "string", "description": "For add_channel / set_channel: its @handle or link (a plain name can "
+                     "find somebody else's channel). For today, stats, ideas: only this channel; leave out for all."},
          "title": {"type": "string", "description": "For save_script."},
          "text": {"type": "string", "description": "For save_script: the full script."}},
         ["action"],
@@ -1677,7 +1828,8 @@ TOOLS = {
         tool_youtube_latest,
         "The newest videos uploaded by a YouTube channel (title, Short or video, when published, views, "
         "link), from its name, @handle or link. Use for 'what's the latest video from ...', 'did ... post "
-        "anything new', 'play the newest ... video' (then open the link with open_website).",
+        "anything new', 'play the newest ... video' (then open the link with open_website). For the user's own "
+        "videos use youtube_studio.",
         {"channel": {"type": "string", "description": "Channel name, @handle or link."},
          "count": {"type": "integer", "description": "How many (default 5)."}},
         ["channel"],

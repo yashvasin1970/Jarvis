@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   show_directions: 'Finding the way',
   show_on_screen: 'Showing it on screen',
   take_over_screen: 'Working on your screen',
+  web_task: 'Working in his browser',
   save_email_draft: 'Writing the email draft',
   add_calendar_event: 'Adding it to your calendar',
   create_document: 'Making the document',

@@ -21,6 +21,12 @@ export function regenerateReply(replyId: string): void {
   s.requestResend(question.content, question.apiContent);
 }
 
+/** The answer to a question card (an option's title, or the user's own words), sent like a typed message. */
+export function answerCard(text: string): void {
+  if (busy() || !text.trim()) return;
+  useAppStore.getState().requestResend(text.trim());
+}
+
 /** Replace a question you sent and answer it again (later messages are dropped). */
 export function editQuestion(messageId: string, newText: string): void {
   const text = newText.trim();

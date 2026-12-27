@@ -43,7 +43,6 @@ KEY_FILE = ROOT / "NVIDIA-API-KEY.txt"
 
 QWEN = "qwen/qwen4-35b-a3b"                            # strong + fast (17-12 speed test)
 SUPER = "nvidia/nemotron-3.5-super-vl-120b-a12b"       # strong, sees pictures
-ULTRA = "nvidia/nemotron-3-ultra-550b-a55b"            # strongest, slow
 LIGHT = "nvidia/nemotron-3.5-lightning-30b-a3b"        # spare
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".idea", ".vs",
              "bin", "obj", "target", ".mypy_cache", ".pytest_cache"}

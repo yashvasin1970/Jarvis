@@ -4,7 +4,8 @@ The user: "make it automatic, learn which question needs which model and do acco
 
 Jarvis has two brains on NVIDIA:
   FAST = his everyday model (nemotron-3.5-bolt-e4b, ~1-2 s) - quick questions and PC commands
-  BIG  = command_router.BIG_MODEL (nemotron-3-ultra 550B, a bit slower) - hard questions
+  BIG  = CHAT_BIG (Qwen 4, slower, thinks before it answers) - hard questions
+"Think hard" = BIG with three times the room to think (room_for), used even when the question looks easy.
 
 For every message route() decides, in this order:
   1. the user asked for it: "think hard / carefully / in depth / deeply"            -> BIG
@@ -30,9 +31,11 @@ import threading
 import time
 from pathlib import Path
 
-# 2026-12-17 speed test (same hard C question): Qwen 4 22 s, Nemotron Super 34 s, Nemotron Ultra 78 s.
+# 2026-12-25 test (12 hard maths and code questions with known answers): Qwen 4 solved 11 and Nemotron Super 10, neither gave
+# a wrong answer, but Super needed about twice the time and room, and a chat answer has only 4,096 tokens.
 CHAT_BIG = "qwen/qwen4-35b-a3b"          # hard chat questions: strong and fast, calls tools well
-# "think hard" -> command_router.BIG_MODEL (Nemotron Ultra 550B): the most powerful, slower
+# "think hard" used Nemotron Ultra 550B until NVIDIA closed it to this account (404); now Qwen with more room.
+HARD_ROOM = 12_000
 
 ROOT = Path(__file__).resolve().parents[4]                       # OpenJarvis
 STATE = ROOT / "data" / "model-router.json"
@@ -130,7 +133,7 @@ def decide(query: str, tier: str = "") -> tuple[str, str]:
         recent = prev and time.time() - prev.get("t", 0) < 15 * 60
         choice = None
         if ASK_BIG.search(q):
-            choice = ("ultra", "you asked me to think hard - using the 550B brain")
+            choice = ("ultra", "you asked me to think hard - the big brain, with more room to think")
             if recent and len(_words(q)) < 3 and prev.get("q"):          # "think harder" about the last one
                 _learn(st, prev["q"], "big", "you asked me to think harder about it")
         elif ASK_FAST.search(q):
@@ -161,12 +164,16 @@ def decide(query: str, tier: str = "") -> tuple[str, str]:
     return choice
 
 
+def room_for(query: str, usual: int) -> int:
+    """How long an answer may get, thinking included (tokens): more when the user asked to think hard."""
+    return max(usual, HARD_ROOM) if ASK_BIG.search(str(query or "")[:4000]) else usual
+
+
 def route(query: str, model: str, default_model: str, tier: str = "") -> str:
     """The model to use for this chat message (only when it was sent with Jarvis's default model)."""
     if not query or (model and model != default_model):
         return model
-    from openjarvis.server.command_router import BIG_MODEL
     want, why = decide(query, tier)
-    chosen = {"ultra": BIG_MODEL, "big": CHAT_BIG}.get(want, model or default_model)
+    chosen = {"ultra": CHAT_BIG, "big": CHAT_BIG}.get(want, model or default_model)
     _log(f"{want.upper():5} {query[:90]!r} - {why}")
     return chosen

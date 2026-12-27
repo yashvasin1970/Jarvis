@@ -457,7 +457,7 @@ if (-not $NoAutoStart) {
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
         $trigger.Delay = 'PT20S'
         $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 5 `
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName 'OpenJarvis' -Action $action -Trigger $trigger -Principal $principal `
             -Settings $set -Description 'Starts Jarvis in the background when you sign in.' -Force | Out-Null

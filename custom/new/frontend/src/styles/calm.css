@@ -213,3 +213,49 @@
 .live-steps .is-failed svg { color: var(--color-error); }
 @keyframes live-steps-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .live-steps .is-active svg { animation-duration: 6s; } }
+
+/* A question with options A, B, C (the user's picture, 2026-12-25) */
+.ask-card {
+  margin: 14px 0 4px; padding: 10px; max-width: 640px; display: grid; gap: 2px;
+  border: 1px solid var(--color-border); border-radius: 20px; background: var(--jv-soft);
+}
+.ask-question { margin: 0; padding: 10px 12px 14px; font-size: 16.5px; font-weight: 650; line-height: 1.5; color: var(--color-text); overflow-wrap: anywhere; }
+.ask-row {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 14px; align-items: start; width: 100%;
+  padding: 10px 12px; border: 0; border-radius: 14px; background: transparent; color: var(--color-text); text-align: left; font: inherit;
+}
+button.ask-row:not(:disabled) { cursor: pointer; }
+.ask-row[data-at='true'], .ask-else:focus-within { background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+.ask-letter {
+  width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px;
+  background: color-mix(in srgb, var(--color-text) 8%, transparent); color: var(--color-text-secondary); font-size: 15px;
+}
+.ask-body { display: grid; gap: 3px; min-width: 0; padding-top: 6px; overflow-wrap: anywhere; }
+.ask-title { font-size: 16px; line-height: 1.45; }
+.ask-title em {
+  display: inline-block; margin-left: 10px; padding: 1px 8px; border-radius: 7px; font-style: normal; font-size: 13px; font-weight: 600;
+  color: var(--color-mark); background: color-mix(in srgb, var(--color-mark) 15%, transparent); vertical-align: 1px;
+}
+.ask-detail { font-size: 14.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.ask-row[data-chosen='true'] .ask-letter { color: var(--color-mark); background: color-mix(in srgb, var(--color-mark) 18%, transparent); }
+.ask-card[data-active='false'] .ask-row:not([data-at='true']) { opacity: 0.55; }
+.ask-else { grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; }
+.ask-tools { display: inline-flex; gap: 4px; }
+.ask-else input { width: 100%; min-width: 0; height: 36px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--color-text); font: inherit; font-size: 16px; }
+.ask-else input::placeholder { color: var(--color-text-secondary); opacity: 1; }
+.ask-icon {
+  width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 10px;
+  background: transparent; color: var(--color-text); cursor: pointer;
+}
+.ask-icon:hover { background: color-mix(in srgb, var(--color-text) 9%, transparent); }
+.ask-icon.is-on { color: var(--color-error); }
+.ask-send { background: var(--color-text); color: var(--color-bg); }
+.ask-send:hover { background: var(--color-text); opacity: 0.85; }
+.ask-card :focus-visible { outline: 2px solid var(--color-mark); outline-offset: 2px; }
+.ask-else input:focus-visible { outline: 0; }
+@media (max-width: 480px) { .ask-row { gap: 11px; padding: 9px 8px; } .ask-question { padding: 8px 8px 12px; } }
+
+/* the grey suggestion of the next message (2026-12-25): it reads like a line you could have typed, a little stronger than the usual hint */
+.ghosted::placeholder { color: var(--color-text-secondary); opacity: 1; }
+.ghost-tab { flex: none; margin: 3px 2px 0 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; line-height: 18px; color: var(--color-text-secondary); border: 1px solid var(--color-border); cursor: pointer; transition: color .15s, border-color .15s; }
+.ghost-tab:hover, .ghost-tab:focus-visible { color: var(--color-text); border-color: var(--color-text-secondary); }

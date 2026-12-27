@@ -19,7 +19,7 @@ LOG = ROOT / "logs" / "answer-check.log"
 OFF = ROOT / "data" / "answer-check-off.txt"
 # A different family from the one that wrote the answer catches different mistakes.
 CHECK_FOR_QWEN = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b")
-CHECK_FOR_NEMOTRON = ("qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b")
+CHECK_FOR_NEMOTRON = ("qwen/qwen4-35b-a3b", "nvidia/nemotron-3.5-lightning-30b-a3b")
 
 # Everyday answers: the quick checkers (24-12: Qwen gave no answer for 45 s; this one took about 5 s)
 CHECK_FAST = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b")
@@ -60,7 +60,7 @@ def worth_it(question: str, answer: str) -> bool:
 
 
 def wanted(model: str, question: str, answer: str) -> bool:
-    """Check only answers to hard questions (Qwen or the 550B brain), long enough to be worth it."""
+    """Check only answers to hard questions (Qwen or Nemotron Super), long enough to be worth it."""
     if OFF.exists() or not question or not answer or len(answer) < 200:
         return False
     try:
@@ -78,11 +78,7 @@ def check(engine: Any, question: str, answer: str, model: str = "") -> str:
     msgs = [Message(role=Role.SYSTEM, content=PROMPT),
             Message(role=Role.USER, content=f"QUESTION:\n{question[:4000]}\n\nANSWER:\n{answer[:12000]}")]
     t0 = time.time()
-    try:
-        from openjarvis.server.command_router import BIG_MODEL
-    except Exception:  # noqa: BLE001
-        BIG_MODEL = ""
-    checkers = CHECK_FOR_QWEN if model.startswith("qwen/") else CHECK_FOR_NEMOTRON if model == BIG_MODEL else CHECK_FAST
+    checkers = CHECK_FOR_QWEN if model.startswith("qwen/") else CHECK_FOR_NEMOTRON if "-super-" in model else CHECK_FAST
     for model in checkers:
         try:
             out = engine.generate(msgs, model=model, temperature=0.0, max_tokens=2500)

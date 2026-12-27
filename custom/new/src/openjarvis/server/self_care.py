@@ -419,9 +419,20 @@ def _resume_upgrade_check() -> None:
         return
     if time.time() - changed < 12 * 60:           # give the first guard time to finish by itself
         return
+    if time.time() - changed > 24 * 3600:
+        # 2026-12-25: a check that was cut off days ago must never run now: when it finds a problem it puts the files of
+        # THAT day back, over everything newer. Jarvis has been running with this upgrade since, so it is settled.
+        h["status"], h["updated"] = "applied", time.strftime("%Y-%m-%d %H:%M")
+        h["note"] = (str(h.get("note", "")) + " (Its check was cut off; it has been running since, so it is kept.)").strip()
+        (root / "data" / "upgrades.json").write_text(json.dumps(hist, indent=1), encoding="utf-8")
+        logger.info("Self-upgrade %s: old unfinished check closed, upgrade kept", h.get("id"))
+        return
     out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                          "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'upgrade_guard' }"
-                          " | Measure-Object).Count"], capture_output=True, text=True, timeout=60,
+                          # (not itself: its own command line holds the word too, so this never came to 0 and a new
+                          # PowerShell started every minute for a week; 2026-12-25)
+                          "(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and"
+                          " $_.CommandLine -match 'upgrade_guard' } | Measure-Object).Count"],
+                         capture_output=True, text=True, timeout=60,
                          creationflags=0x08000000).stdout.strip()
     if out not in ("", "0"):
         return

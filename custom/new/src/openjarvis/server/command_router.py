@@ -288,9 +288,11 @@ def _open_items(advice: dict) -> list[dict]:
 
 # 2026-12-17 ("add more neural networks to improve processing capacity"): a second, much bigger brain for
 # heavy work - writing his own upgrades, deep research, mini apps. Everyday chat keeps the fast model.
-# Nemotron 3 Ultra (550B) answered in ~2 s on this account; if it's down, nim.py falls back to the
-# 120B / 30B backups, and if all of that fails the normal model is used.
-BIG_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+# 2026-12-25: Nemotron 3 Ultra (550B) is no longer open to this NVIDIA account (HTTP 404), so every heavy job first lost
+# time on a call that failed. Qwen does them now: in a test with six mini apps each, Qwen and Nemotron Super both made five
+# that work, and Qwen needed half the time. If it's down, nim.py / multi.py use other models, and if all of that fails the
+# normal model is used.
+BIG_MODEL = "qwen/qwen4-35b-a3b"
 
 
 def _ask_llm(system: str, user: str, max_tokens: int = 700, big: bool = False) -> str:

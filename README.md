@@ -34,6 +34,7 @@ The [full guide](Jarvis%20for%20GitHub/README.md) covers everyday use, Gmail and
 | Your documents | "Search my notes for Dijkstra" · "Summarise this PDF" |
 | Study | "Make flash cards from Matrices.pdf" · "Quiz me" |
 | Research | "Research electric scooters and write a report" |
+| Work on websites | "Find a 65 W charger under ₹2,000 on Amazon and put it in the cart" (in his own browser window) |
 | Developer mode | "Create a to-do app in Python" · "Explain this GitHub repository" · "Run the tests" |
 | Your screen | "What am I looking at?" · "Show me where the export button is" |
 | Daily life | Weather, calendar, reminders, timers, morning briefing |
@@ -53,6 +54,8 @@ The [full guide](Jarvis%20for%20GitHub/README.md) covers everyday use, Gmail and
 ## Safety
 
 - Your key, chats and memories stay on your PC. What you ask is sent to NVIDIA's AI to be answered.
+- In his own browser he asks before anything final, such as ordering, sending or signing up. He never types passwords, card
+  numbers or one-time codes, and bank and payment sites are off limits.
 - Email is only ever saved as a draft. Terminal commands and sending code to GitHub wait for a click.
 - When Jarvis writes a program for you, he runs it to test it. Small Python programs run in a locked box without internet.
   Tests of whole projects run as normal programs, so only use projects you trust.
