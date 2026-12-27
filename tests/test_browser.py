@@ -161,6 +161,16 @@ class Rules(unittest.TestCase):
         self.assertEqual(web.unsupported("It costs ₹1,299, see [it](https://a.example/x).", "Now ₹1299.00", {"https://a.example/x"}), [])
         self.assertEqual(web.unsupported("It costs ₹1,399: https://b.example/y", "Now ₹1299", set()), ["₹1,399", "https://b.example/y"])
 
+    def test_a_small_price_has_to_be_a_price_on_the_page(self):
+        for answer, seen, odd in (("a total price of $8.00", "size 8, at 8:00", True), ("it is $8", "Total: $8.00", False), ("₹50", "under 50 rupees", False),
+                                  ("$8", "$80 and $8.99", True), ("Rs. 40 each", "Rs 40", False)):
+            self.assertEqual(bool(web.unsupported(answer, seen, set())), odd, answer)
+        self.assertEqual(web.unsupported("Sent to https://a.example/post: fine.", "https://a.example/post", set()), [])
+
+    def test_a_forgotten_last_bracket(self):
+        self.assertEqual(web.parse('{"now": "x", "do": [{"act": "click", "id": 3}]')["do"], [{"act": "click", "id": 3}])
+        self.assertIsNone(web.parse('{"do": [{"act": "open", "text": "exam'))
+
     def test_which_requests_are_browser_jobs(self):
         for text in ("go to amazon.in and find a charger", "in the browser, compare two laptops", "add milk to my cart on blinkit"):
             self.assertTrue(web.wanted(text), text)
@@ -356,6 +366,18 @@ class Job(unittest.TestCase):
             else:
                 self.shop.rows = tea(left[0])
             self.yes_but_asked_again(asked, 2, left)
+
+    def test_the_same_button_is_not_pressed_twice_by_mistake(self):
+        asked = self.to_the_question()
+        self.hear("yes", asked)
+        for _ in range(2):                                                   # sent back once, then asked with a clear warning
+            self.say({"act": "click", "id": 1, "final": True})
+        self.replies.append("You are buying green tea for ₹240.")
+        again = self.tool.execute(action="answer", task="yes").content
+        self.assertEqual(self.shop.clicks, [1])
+        self.assertIn("press it AGAIN", again)
+        self.assertTrue(any("you already pressed this once" in d for d in web._job.did))
+        self.assertTrue(any('The page then said: "' in d for d in web._job.did))
 
     def test_yes_and_then_quickly_stop(self):
         self.to_the_question()

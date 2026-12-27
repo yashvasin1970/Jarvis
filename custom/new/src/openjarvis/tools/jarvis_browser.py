@@ -252,6 +252,31 @@ def think(system: str, user: str, models: tuple = THINKERS, max_tokens: int = 50
     raise RuntimeError(f"the AI models didn't answer ({last})")
 
 
+def _closed(text: str) -> dict | None:
+    """Nemotron often forgets the very last brackets; an action that was cut off itself stays unreadable."""
+    text, ends, inside, skip = text.rstrip(), [], False, False
+    for ch in text:
+        if inside:
+            if skip:
+                skip = False
+            elif ch == "\\":
+                skip = True
+            elif ch == '"':
+                inside = False
+        elif ch == '"':
+            inside = True
+        elif ch in "{[":
+            ends.append("}" if ch == "{" else "]")
+        elif ch in "}]" and ends:
+            ends.pop()
+    if inside or not ends or text[-1] not in "}]":
+        return None
+    try:
+        return json.loads(text + "".join(reversed(ends)), strict=False)
+    except ValueError:
+        return None
+
+
 def parse(text: str) -> dict | None:
     """The model's JSON, forgiving small slips."""
     text = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M)
@@ -264,7 +289,7 @@ def parse(text: str) -> dict | None:
         try:
             d = json.loads(re.sub(r",\s*([}\]])", r"\1", text[at:text.rindex("}") + 1]), strict=False)
         except ValueError:
-            return None
+            d = _closed(text[at:])
     if not isinstance(d, dict):
         return None
     acts = d.get("do") or d.get("actions") or ([d] if d.get("act") else [])
@@ -294,9 +319,14 @@ def unsupported(answer: str, seen: str, links: set[str]) -> list[str]:
     plain, out = re.sub(r"(?<=\d)[,\s](?=\d)", "", seen), []
     for m in re.finditer(r"(?<![\w/.-])(?:₹|Rs\.?|\$|€|£)?\s?\d[\d,]*(?:\.\d+)?", re.sub(r"https?://\S+", " ", answer)):
         num = re.sub(r"[^\d.]", "", m.group()).strip(".")
-        if len(num.replace(".", "")) >= 3 and not re.search(rf"(?<!\d){re.escape(num.removesuffix('.00'))}(?!\d)", plain):
+        small = num.removesuffix(".00")
+        if re.search(r"[^\s\d,.]", m.group()) and len(small.replace(".", "")) < 3:      # "$8": an 8 somewhere on the page is not enough, it has to be money there, too
+            n = re.escape(small)
+            if not re.search(rf"(?:₹|Rs\.?|INR|USD|EUR|GBP|\$|€|£)\s?{n}(?:\.00)?(?!\d|\.\d)|(?<![\d.]){n}(?:\.00)?\s?(?:₹|€|£|\$|Rs|INR|USD|EUR|GBP|rupees?|dollars?|euros?|pounds?)", plain, re.I):
+                out.append(m.group().strip())
+        elif len(num.replace(".", "")) >= 3 and not re.search(rf"(?<!\d){re.escape(num.removesuffix('.00'))}(?!\d)", plain):
             out.append(m.group().strip())
-    out += [u for u in re.findall(r"https?://[^\s)\]>\"']+", answer) if u.rstrip(".,") not in links and u.rstrip(".,/") not in seen]
+    out += [u for u in re.findall(r"https?://[^\s)\]>\"']+", answer) if u.rstrip(".,:;!?*") not in links and u.rstrip(".,:;!?*/") not in seen]
     return list(dict.fromkeys(out))[:8]
 
 
@@ -314,6 +344,7 @@ class Job:
         self.seen, self.question, self.result = "", "", ""
         self.asked, self.used, self.began, self.steps = 0.0, 0.0, time.time(), 0
         self.pending: dict | None = None
+        self.once: dict[tuple[str, str], bool] = {}      # buttons pressed with a yes -> was he already sent back from pressing them again?
         self.options: list = []              # the choices on the question card (server/ask_card.py)
         self.show = False                    # the next chat answer shows that card
         self.stop, self.paused, self.hurry = threading.Event(), threading.Event(), threading.Event()   # paused: waiting for the user, or over
@@ -369,7 +400,7 @@ class Job:
                 return ""
             k = self.link(url)
             return "{" + k + "}" if short else self.links[k]
-        text = re.sub(r"\{\s*((?:link\s*)?\d+|page|L\d+)\s*\}", one, str(text or ""))
+        text = re.sub(r"\{\s*((?:link\s*)?\d+|page|L\d+)\s*\}", one, re.sub(r"\{\s*(https?://[^\s{}]+)\s*\}", r"\1", str(text or "")))
         return re.sub(r"\[([^\]]+)\]\(\s*\)", r"\1", text)
 
     def prompt(self, page: dict) -> str:
@@ -545,11 +576,20 @@ class Job:
             if sends:
                 return f'typed "{text[:80]}" into {label}', told + ' Enter was not pressed because that could send it; click the button for it, with "final": true.', False
             return f'typed "{text[:80]}" into {label}' + (" and pressed Enter" if enter else ""), told, enter
-        if act == "choose":
+        if act == "choose" and kind in ("radio", "checkbox"):    # that is a click
+            if "(ticked)" in _line(page, i, kind, name):
+                return f"chose {label}", "it is ticked already.", False
+        elif act == "choose":
             return f'chose "{text[:60]}" in {label}', b.choose(i, text), False
         # click
         if needs_yes(name, spot, bool(a.get("final"))):
             self.theirs = True
+            had = (name, _host(page))                            # a second order by mistake: sent back once, and then the card says it
+            if self.once.get(had) is False:
+                self.once[had] = True
+                return f"click {label}", ("not done: you already pressed this once, with the user's yes. Do not order or send the same thing again: "
+                                          "look at the page and at what you did, then finish and say what happened. "
+                                          "Only if this is really for another thing the user asked for, click it again; the user will be asked."), True
             b.js(page_mod.KEEP, i)                               # there can be two "Buy now": the yes is only for this one
             page = self._peek(b)                                 # the question is about the page with all that was just filled in
             now = b.js(page_mod.KEPT)
@@ -559,6 +599,8 @@ class Job:
             kind, name = _items(page).get(i, (kind, name))
             line = _line(page, i, kind, name)
             question = self._what_for(name, page, f", number [{i}]" + (f", in this line: {line[:600]}" if line else ""))
+            if had in self.once:
+                question = "I already pressed this button once, with your yes. This would press it AGAIN. " + question
             self.pending = {"name": name, "kind": kind, "host": _host(page), "url": _address(page), "line": line, "near": _near(page, i, kind, name), "text": _words(page)}
             self.pause("approval", question, [
                 {"title": f'Yes, press "{name[:80]}"', "detail": "Jarvis presses it once, then tells you what happened."},
@@ -671,13 +713,16 @@ class Job:
         if self.stop.is_set():                                   # "yes" and then quickly "stop"
             return
         self.part("Pressing " + want["name"][:40])
+        self.once[(want["name"], want["host"])] = False
         b.confirm = True
         told = b.click(i)
         time.sleep(1.0)
         b.settle()
         b.confirm = False
         _log(f"{self.id} pressed with the user's yes: {label} -> {told[:120]}")
-        self.did.append(f"clicked {label} with the user's yes -> {told} Check on the page whether it worked, then finish.")
+        after = " ".join(_words(self._peek(b)).split())[:500]
+        self.did.append(f"clicked {label} with the user's yes -> {told}" + (f' The page then said: "{after}"' if after else "")
+                        + ' If that shows it worked, finish now with "done"; never go back and press it again.')
 
     def _out_of_time(self) -> None:
         text = think("Write the answer for the user from these notes only, short and plain, starting with the result. Say honestly that the job "

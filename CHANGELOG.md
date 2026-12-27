@@ -2,6 +2,14 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.27.1] - 2026-12-27
+
+### Fixed
+- His own browser: after a yes he presses a button once and writes down what the page said. If he wants to press the same button
+  again, he is sent back first, and the question then says that it was already pressed.
+- His own browser: a small price in a question or an answer has to be a price on the page, links in curly brackets work, and an
+  AI reply that only lacks its last bracket is understood.
+
 ## [2026.12.27] - 2026-12-27
 
 ### Added
