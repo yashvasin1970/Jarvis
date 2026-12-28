@@ -73,6 +73,47 @@ class SpareSearch(unittest.TestCase):
         self.assertTrue(WebSearchTool._RECENT.search("who won the last match"))
         self.assertFalse(WebSearchTool._RECENT.search("how do volcanoes form"))
 
+    def test_the_latest_is_searched_with_the_users_words_and_the_date(self):
+        from datetime import datetime
+        now, old = f"{datetime.now():%B %Y}", datetime.now().year - 2
+        own, dated = WebSearchTool.own_words, WebSearchTool._dated
+        self.assertEqual(dated("last chess champion"), f"last chess champion {now}")
+        self.assertEqual(dated("next launch 2031"), "next launch 2031")
+        self.assertEqual(dated("capital of france"), "capital of france")
+        self.assertEqual(own(f"last chess champion {old} Gukesh", "who won the last chess championship"), f"who won the last chess championship {now}")
+        self.assertEqual(own(f"chess champion {old}", f"who won the chess championship in {old}"), f"chess champion {old}")
+        self.assertEqual(own("battle of Panipat 1526 winner", "who won the first battle of panipat"), "battle of Panipat 1526 winner")
+        self.assertEqual(own(f"F1 champion {old}", "and who won f1"), f"latest F1 champion {now}")
+        topic = WebSearchTool._topic
+        self.assertEqual(topic("who won the last india cricket match?"), "india cricket match won")
+        self.assertEqual(topic("India cricket last match result who won"), "India cricket match result")
+        self.assertEqual(topic("latest isro news"), "isro news")
+        self.assertEqual(topic("latest"), "latest")
+
+    def test_the_newest_news_has_the_last_word(self):
+        from unittest import mock
+        from openjarvis.core.types import ToolResult
+        page = ToolResult(tool_name="web_search", content="### Fixtures\n3rd match: upcoming", success=True)
+        tool = WebSearchTool(engine="duckduckgo")
+        with mock.patch.object(WebSearchTool, "_search", return_value=page), \
+                mock.patch.object(WebSearchTool, "_newest_news", return_value="### News\n- 27 Dec 2026: India win the 3rd match"):
+            text = tool.execute(query="last match").content
+        self.assertTrue(text.startswith("### News") and text.endswith("- 27 Dec 2026: India win the 3rd match"))
+        self.assertIn("3rd match: upcoming", text)
+
+    def test_the_agent_hands_the_question_to_the_search(self):
+        from datetime import datetime
+        from openjarvis.agents.orchestrator import OrchestratorAgent
+        from openjarvis.core.types import ToolCall
+        old = datetime.now().year - 2
+        call = ToolCall(id="1", name="web_search", arguments=f'{{"query": "champion {old}", "max_results": 3}}')
+        new = OrchestratorAgent._own_words(call, "who won the last chess championship")
+        self.assertIn("who won the last chess championship", new.arguments)
+        self.assertIn('"max_results": 3', new.arguments)
+        self.assertIn(str(old), call.arguments)              # what the AI asked for stays as it was
+        for other in (ToolCall(id="2", name="web_search", arguments="{broken"), ToolCall(id="3", name="calculator", arguments="{}")):
+            self.assertIs(OrchestratorAgent._own_words(other, "who won the last one"), other)
+
     def test_a_blocked_file_does_not_end_the_search(self):
         from unittest import mock
         tool = WebSearchTool(engine="duckduckgo")

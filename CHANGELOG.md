@@ -2,6 +2,17 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.28.1] - 2026-12-28
+
+### Fixed
+- Questions about the last, latest or current one ("who won the last chess championship?") are searched with your own words and
+  this month's date. Before, the AI sometimes added a year it remembered and then found only that old answer.
+- The news search looks for the topic only, and the newest news has the last word: a schedule saved last week no longer makes
+  yesterday's match "upcoming".
+
+### Added
+- Air quality: Jarvis gave himself an ability that looks up fine dust, ozone and pollen for a place (Open-Meteo, no key).
+
 ## [2026.12.28] - 2026-12-28
 
 ### Fixed

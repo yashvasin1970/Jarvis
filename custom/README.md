@@ -3,7 +3,7 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 83, in [`new/`](new)
+- **New files:** 84, in [`new/`](new)
 - **Changed upstream files:** 77, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
@@ -126,6 +126,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`jarvis_memory.py`](new/src/openjarvis/tools/jarvis_memory.py) | Looks things up in the memory map and adds to it |
 | [`jarvis_more.py`](new/src/openjarvis/tools/jarvis_more.py) | Notes search, study plans, file tidying, backups and deadlines |
 | [`jarvis_phone.py`](new/src/openjarvis/tools/jarvis_phone.py) | Controls an Android phone |
+| [`jarvis_self_air_quality.py`](new/src/openjarvis/tools/jarvis_self_air_quality.py) | Native, key-less air quality tool backed by Open-Meteo's Air Quality API. |
 | [`jarvis_self_coin_flip.py`](new/src/openjarvis/tools/jarvis_self_coin_flip.py) | Flips a coin |
 | [`jarvis_self_days_until.py`](new/src/openjarvis/tools/jarvis_self_days_until.py) | Counts the days until a date |
 | [`jarvis_self_follow_topic.py`](new/src/openjarvis/tools/jarvis_self_follow_topic.py) | follow_topic |

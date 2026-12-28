@@ -4350,7 +4350,7 @@ index 8a8d737..882c90d 100644
  
              # Execute each native tool call
 diff --git a/src/openjarvis/agents/orchestrator.py b/src/openjarvis/agents/orchestrator.py
-index ae5ab9a..ea74b76 100644
+index ae5ab9a..fa29bc2 100644
 --- a/src/openjarvis/agents/orchestrator.py
 +++ b/src/openjarvis/agents/orchestrator.py
 @@ -96,6 +96,12 @@ class OrchestratorAgent(ToolUsingAgent):
@@ -4366,7 +4366,39 @@ index ae5ab9a..ea74b76 100644
          if self._mode == "structured":
              return self._run_structured(input, context, **kwargs)
          return self._run_function_calling(input, context, **kwargs)
-@@ -390,6 +396,15 @@ class OrchestratorAgent(ToolUsingAgent):
+@@ -115,6 +121,22 @@ class OrchestratorAgent(ToolUsingAgent):
+             success=False,
+         )
+ 
++    @staticmethod
++    def _own_words(tc: ToolCall, question: str) -> ToolCall:
++        """A web search about the latest state of something uses the user's words, not a year the AI remembers (2026-12-28)."""
++        if tc.name != "web_search":
++            return tc
++        import json
++
++        from openjarvis.tools.web_search import WebSearchTool
++
++        try:
++            args = json.loads(tc.arguments)
++            words = WebSearchTool.own_words(str(args["query"]), str(question or ""))
++        except (ValueError, KeyError, TypeError):
++            return tc                                      # the executor explains what is wrong with the arguments
++        return tc if words == args["query"] else ToolCall(id=tc.id, name=tc.name, arguments=json.dumps({**args, "query": words}))
++
+     def _check_tool_allowed(self, tc: ToolCall) -> Optional[ToolResult]:
+         """Call before_tool_call hook if set.
+ 
+@@ -204,7 +226,7 @@ class OrchestratorAgent(ToolUsingAgent):
+                 if denial is not None:
+                     tool_result = denial
+                 else:
+-                    tool_result = self._executor.execute(tool_call)
++                    tool_result = self._executor.execute(self._own_words(tool_call, input))
+                 all_tool_results.append(tool_result)
+ 
+                 if tool_result.success:
+@@ -390,6 +412,15 @@ class OrchestratorAgent(ToolUsingAgent):
              if not raw_tool_calls:
                  content = self._check_continuation(result, messages)
                  content = self._strip_think_tags(content)
@@ -4382,6 +4414,24 @@ index ae5ab9a..ea74b76 100644
                  self._emit_turn_end(turns=turns, content_length=len(content))
                  return AgentResult(
                      content=content,
+@@ -447,7 +478,7 @@ class OrchestratorAgent(ToolUsingAgent):
+                                 content=f"Loop guard: {verdict.reason}",
+                                 success=False,
+                             )
+-                    return tc, self._executor.execute(tc)
++                    return tc, self._executor.execute(self._own_words(tc, input))
+ 
+                 if approved_calls:
+                     with concurrent.futures.ThreadPoolExecutor(
+@@ -512,7 +543,7 @@ class OrchestratorAgent(ToolUsingAgent):
+                             )
+                             continue
+ 
+-                    tool_result = self._executor.execute(tc)
++                    tool_result = self._executor.execute(self._own_words(tc, input))
+                     all_tool_results.append(tool_result)
+ 
+                     # Append tool response message
 diff --git a/src/openjarvis/agents/tool_resolver.py b/src/openjarvis/agents/tool_resolver.py
 index 4ea6b37..9590d12 100644
 --- a/src/openjarvis/agents/tool_resolver.py
@@ -4485,7 +4535,7 @@ index 6a418a9..24139ce 100644
          return True
      current = _linux_process_identity(pid)
 diff --git a/src/openjarvis/cli/serve.py b/src/openjarvis/cli/serve.py
-index 950b279..19b9e97 100644
+index 950b279..f54021d 100644
 --- a/src/openjarvis/cli/serve.py
 +++ b/src/openjarvis/cli/serve.py
 @@ -143,6 +143,11 @@ def serve(
@@ -4500,7 +4550,7 @@ index 950b279..19b9e97 100644
      print_banner(quiet=(ctx.obj or {}).get("quiet", False))
      console = Console(stderr=True)
  
-@@ -307,6 +312,77 @@ def serve(
+@@ -307,6 +312,81 @@ def serve(
      # Resolve agent
      agent = None
      agent_key = agent_name or config.server.agent
@@ -4520,6 +4570,10 @@ index 950b279..19b9e97 100644
 +        import openjarvis.tools.jarvis_calls  # noqa: F401  (call_me, missed_calls: 2026-12-23)
 +        import openjarvis.tools.jarvis_buddy  # noqa: F401  (floating buddy: visual_explain, buddy_settings: 2026-12-11)
 +        import openjarvis.tools.jarvis_create  # noqa: F401  (deep_research, audio_overview, make_app: 2026-12-14)
++        try:  # self-upgrade up-20261228-100215
++            import openjarvis.tools.jarvis_self_air_quality  # noqa: F401
++        except Exception as _up_exc:  # noqa: BLE001
++            __import__('logging').getLogger('openjarvis').warning('Self-upgrade openjarvis.tools.jarvis_self_air_quality failed to load: %s', _up_exc)
 +        try:  # self-upgrade up-20261227-112646
 +            import openjarvis.tools.jarvis_self_network_status  # noqa: F401
 +        except Exception as _up_exc:  # noqa: BLE001
@@ -4578,7 +4632,7 @@ index 950b279..19b9e97 100644
      # Tool instances resolved for the primary agent are reused below to build
      # the scheduler's ToolExecutor — avoiding a second full SystemBuilder.build()
      # (which would re-discover the engine, re-resolve tools, re-open the channel,
-@@ -365,6 +441,7 @@ def serve(
+@@ -365,6 +445,7 @@ def serve(
                              tool
                              for tool in managed_mcp_tools
                              if tool.spec.name in allowed
@@ -4586,7 +4640,7 @@ index 950b279..19b9e97 100644
                          ]
                      if mcp_tools:
                          existing = {t.spec.name for t in tools}
-@@ -683,9 +760,73 @@ def serve(
+@@ -683,9 +764,73 @@ def serve(
                      agent_scheduler.register_agent(ag["id"])
              agent_scheduler.start()
              console.print("  Scheduler: [cyan]active[/cyan]")
@@ -4660,7 +4714,7 @@ index 950b279..19b9e97 100644
      # --- Channel Gateway: API key, sessions, ChannelBridge ---
      import os as _os
  
-@@ -774,7 +915,7 @@ def serve(
+@@ -774,7 +919,7 @@ def serve(
      )
  
      console.print(
@@ -8189,7 +8243,7 @@ index c0e71de..52ce806 100644
  try:
      import openjarvis.tools.storage.hybrid  # noqa: F401
 diff --git a/src/openjarvis/tools/web_search.py b/src/openjarvis/tools/web_search.py
-index 0e69d25..586bcc8 100644
+index 0e69d25..1cdbe71 100644
 --- a/src/openjarvis/tools/web_search.py
 +++ b/src/openjarvis/tools/web_search.py
 @@ -21,6 +21,7 @@ a working install with quieter results.
@@ -8208,7 +8262,17 @@ index 0e69d25..586bcc8 100644
  ENGINES = ("auto", "youcom", "tavily", "duckduckgo", "serply", "firecrawl")
  
  # Identifies OpenJarvis to You.com. The keyless tier carries no API key, so the
-@@ -634,10 +636,36 @@ class WebSearchTool(BaseTool):
+@@ -181,7 +183,8 @@ class WebSearchTool(BaseTool):
+         return ToolSpec(
+             name="web_search",
+             description=(
+-                "Search the web for current information."
++                "Search the web for current information. Search with the words of the question: never put in a name, year or"
++                " result that you only remember, or you will find just that."
+                 " Returns relevant search results."
+             ),
+             parameters={
+@@ -634,10 +637,36 @@ class WebSearchTool(BaseTool):
  
      def _duckduckgo_search(self, query: str, max_results: int) -> str:
          """Search using DuckDuckGo as fallback."""
@@ -8248,7 +8312,7 @@ index 0e69d25..586bcc8 100644
          results = []
          for r in raw_results:
              title = r.get("title", "Untitled")
-@@ -646,9 +674,146 @@ class WebSearchTool(BaseTool):
+@@ -646,9 +675,195 @@ class WebSearchTool(BaseTool):
              results.append(f"### {title}\nSource: {url}\nSummary: {snippet}")
  
          formatted = "\n\n---\n\n".join(results)
@@ -8348,6 +8412,15 @@ index 0e69d25..586bcc8 100644
 +    _RECENT = re.compile(r"\b(latest|newest|today|yesterday|this week|breaking|news|headlines?|who won|last (match|game|race|series)|(match|game|race|election) results?|scores?|launch(ed|es)?)\b", re.I)
 +
 +    @staticmethod
++    def _topic(query: str) -> str:
++        """What the news search needs: "who won the last india cricket match" finds little, "india cricket match won" all of it."""
++        won = re.search(r"\bwho won\b", query, re.I) and not re.search(r"\b(results?|winners?|scores?)\b", query, re.I)
++        words = re.sub(r"\b(who won|(what|who|when|where) (is|was|are|were|did|does|do)|tell me( about)?|the|last|latest|newest|recent|current(ly)?|today'?s?|now)\b|[?!]",
++                       " ", query, flags=re.I)
++        words = " ".join(words.split())
++        return (words + (" won" if won else "")) if len(words) > 2 else query
++
++    @staticmethod
 +    def _newest_news(query: str, most: int = 6) -> str:
 +        """Google News for the question, newest first: the web results mix last month's match with yesterday's."""
 +        import html
@@ -8356,25 +8429,61 @@ index 0e69d25..586bcc8 100644
 +
 +        import httpx
 +
-+        page = httpx.get("https://news.google.com/rss/search", params={"q": query, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
-+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=6, follow_redirects=True)
 +        now, rows = datetime.now(timezone.utc), []
-+        for item in re.findall(r"<item>(.*?)</item>", page.text, re.S)[:40]:
-+            part = {k: html.unescape((re.search(rf"<{k}[^>]*>(.*?)</{k}>", item, re.S) or ["", ""])[1]).strip() for k in ("title", "pubDate")}
-+            try:
-+                at = parsedate_to_datetime(part["pubDate"])
-+            except (TypeError, ValueError):
-+                continue
-+            if part["title"] and now - timedelta(days=14) < at:
-+                rows.append((at, part["title"]))
++        topic = WebSearchTool._topic(query)
++        bare = " ".join(re.sub(r"\b(results?|winners?|won|scores?|highlights?)\b", " ", topic, flags=re.I).split())
++        for words in dict.fromkeys((topic, bare)):         # one word too many leaves next to nothing: then the topic alone
++            if len(rows) >= 4 or len(words) < 3:
++                break
++            page = httpx.get("https://news.google.com/rss/search", params={"q": words, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
++                             headers={"User-Agent": "Mozilla/5.0"}, timeout=3.5, follow_redirects=True)
++            for item in re.findall(r"<item>(.*?)</item>", page.text, re.S)[:40]:
++                part = {k: html.unescape((re.search(rf"<{k}[^>]*>(.*?)</{k}>", item, re.S) or ["", ""])[1]).strip() for k in ("title", "pubDate")}
++                try:
++                    at = parsedate_to_datetime(part["pubDate"])
++                except (TypeError, ValueError):
++                    continue
++                if part["title"] and now - timedelta(days=14) < at and (at, part["title"]) not in rows:
++                    rows.append((at, part["title"]))
 +        rows.sort(reverse=True)
 +        if not rows:
 +            return ""
 +        return ("### News of the last days, newest first (today is " + now.astimezone().strftime("%d %B %Y") + "; for \"the last\" or \"latest\" the newest one counts)\n"
 +                + "\n".join(f"- {at.astimezone():%d %b %Y}: {title}" for at, title in rows[:most]))
++
++    # "last chess champion" finds lists from years ago, "last chess champion December 2026" the one of this month
++    _NOWISH = re.compile(r"\b(last|latest|newest|recent|current(ly)?|now|today|next|upcoming|this (year|month|week))\b", re.I)
++
++    @classmethod
++    def _dated(cls, query: str) -> str:
++        if not cls._NOWISH.search(query) or re.search(r"\b(19|20)\d\d\b", query):
++            return query
++        from datetime import datetime
++
++        return f"{query} {datetime.now():%B %Y}"
++
++    @classmethod
++    def own_words(cls, query: str, question: str) -> str:
++        """The AI sometimes searches for what it remembers ("last chess champion 2024 Gukesh") and then finds just that.
++
++        If the question is about the last or the current one and names no year, a year of the past five that the AI
++        added itself goes out: the user's own words are searched instead.
++        """
++        from datetime import datetime
++
++        year = datetime.now().year
++        if (not any(year - 5 <= int(y) < year for y in re.findall(r"\b20\d\d\b", query)) or re.search(r"\b(19|20)\d\d\b", question)
++                or not re.search(r"\b(last|latest|newest|recent|current(ly)?|now|today|who won|who is)\b", question, re.I)):
++            return query
++        words = " ".join(question.split())
++        if len(words) <= 160 and len(words.split()) >= 5:
++            return cls._dated(re.sub(r"\bwho won (?!the last)", "who won the latest ", words, count=1, flags=re.I))
++        return cls._dated("latest " + " ".join(re.sub(r"\b20\d\d\b", "", query).split()))
  
      def execute(self, **params: Any) -> ToolResult:
 +        query = str(params.get("query") or "")
++        if query and not self._extract_url(query):
++            params["query"] = self._dated(query)           # for the web search; the news search is newest first anyway
 +        if not query or self._extract_url(query) or not self._RECENT.search(query):
 +            return self._search(**params)
 +        from concurrent.futures import ThreadPoolExecutor
@@ -8389,14 +8498,18 @@ index 0e69d25..586bcc8 100644
 +                news = ""
 +        if not news:
 +            return result
-+        content = f"{news}\n\n---\n\n{result.content}" if result.success else news
++        # a schedule saved last week calls yesterday's match "upcoming": the last word goes to the newest news
++        dates = [line for line in news.split("\n") if line.startswith("- ")]
++        content = (f"{news}\n\n---\n\n{result.content}\n\n---\n\n### Before you answer\nThe pages above may have been saved days ago. Whatever they call "
++                   "upcoming or next although its day is over has taken place. Where the newest news says something newer, that is the answer:\n"
++                   + "\n".join(dates[:4])) if result.success else news
 +        return ToolResult(tool_name="web_search", content=content, success=True, metadata=result.metadata)
 +
 +    def _search(self, **params: Any) -> ToolResult:
          query = params.get("query", "")
          if not query:
              return ToolResult(
-@@ -721,6 +886,10 @@ class WebSearchTool(BaseTool):
+@@ -721,6 +936,10 @@ class WebSearchTool(BaseTool):
          if engine == "duckduckgo":
              return self._duckduckgo_result(query, max_results)
  
@@ -8407,7 +8520,7 @@ index 0e69d25..586bcc8 100644
          try:
              if engine == "youcom":
                  return self._youcom_search(query, max_results)
-@@ -733,6 +902,8 @@ class WebSearchTool(BaseTool):
+@@ -733,6 +952,8 @@ class WebSearchTool(BaseTool):
              reason = str(exc)
          except Exception as exc:  # engine SDKs raise their own error types
              reason = f"{type(exc).__name__}: {exc}"
@@ -8416,7 +8529,7 @@ index 0e69d25..586bcc8 100644
  
          # Falling back is a degradation in result quality, so say so at WARNING
          # rather than DEBUG — a typo'd key used to look like a quiet install.
-@@ -805,8 +976,7 @@ class WebSearchTool(BaseTool):
+@@ -805,8 +1026,7 @@ class WebSearchTool(BaseTool):
              return ToolResult(
                  tool_name="web_search",
                  content=(
