@@ -1,4 +1,5 @@
 """The suggested next message, idle questions without a card, a normal share of the PC, and word roles for the voice."""
+import re
 import sys
 import unittest
 
@@ -57,6 +58,20 @@ class SpareSearch(unittest.TestCase):
                '<div class="compText">First text</div>')
         page = one + '<a href="https://z.org/ad">ad</a><h3>People also ask</h3><h3><a href="https://b.org/two">Two</a></h3>' + one
         self.assertEqual(WebSearchTool._yahoo_rows(page), [("One & only", "https://a.org/one", "First text"), ("Two", "https://b.org/two", "")])
+
+    def test_the_newest_news_comes_first(self):
+        from datetime import datetime, timedelta, timezone
+        from email.utils import format_datetime
+        from types import SimpleNamespace
+        from unittest import mock
+        now = datetime.now(timezone.utc)
+        feed = "".join(f"<item><title>{t}</title><pubDate>{format_datetime(now - timedelta(days=d))}</pubDate></item>"
+                       for t, d in (("Second match", 4), ("Third match", 1), ("Old cup", 90), ("First match", 6)))
+        with mock.patch("httpx.get", return_value=SimpleNamespace(text=feed)):
+            news = WebSearchTool._newest_news("last match")
+        self.assertEqual(re.findall(r": (\w+ \w+)$", news, re.M), ["Third match", "Second match", "First match"])
+        self.assertTrue(WebSearchTool._RECENT.search("who won the last match"))
+        self.assertFalse(WebSearchTool._RECENT.search("how do volcanoes form"))
 
     def test_a_blocked_file_does_not_end_the_search(self):
         from unittest import mock

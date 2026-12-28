@@ -2,6 +2,13 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.28] - 2026-12-28
+
+### Fixed
+- "Who won the last match?" and other questions about the latest news: the search now puts the news of the last two weeks
+  first, newest on top. Before, a match of last week could be given as the last one.
+- An offer such as "would you like more details on any of these?" no longer turns into a question card.
+
 ## [2026.12.27.1] - 2026-12-27
 
 ### Fixed

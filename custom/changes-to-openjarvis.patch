@@ -8189,10 +8189,18 @@ index c0e71de..52ce806 100644
  try:
      import openjarvis.tools.storage.hybrid  # noqa: F401
 diff --git a/src/openjarvis/tools/web_search.py b/src/openjarvis/tools/web_search.py
-index 0e69d25..18f0b99 100644
+index 0e69d25..586bcc8 100644
 --- a/src/openjarvis/tools/web_search.py
 +++ b/src/openjarvis/tools/web_search.py
-@@ -68,6 +68,7 @@ FIRECRAWL_KEYS_URL = (
+@@ -21,6 +21,7 @@ a working install with quieter results.
+ 
+ from __future__ import annotations
+ 
++import re
+ import logging
+ import os
+ from typing import Any
+@@ -68,6 +69,7 @@ FIRECRAWL_KEYS_URL = (
  )
  
  ENGINE_ENV = "OPENJARVIS_WEB_SEARCH_ENGINE"
@@ -8200,7 +8208,7 @@ index 0e69d25..18f0b99 100644
  ENGINES = ("auto", "youcom", "tavily", "duckduckgo", "serply", "firecrawl")
  
  # Identifies OpenJarvis to You.com. The keyless tier carries no API key, so the
-@@ -634,10 +635,36 @@ class WebSearchTool(BaseTool):
+@@ -634,10 +636,36 @@ class WebSearchTool(BaseTool):
  
      def _duckduckgo_search(self, query: str, max_results: int) -> str:
          """Search using DuckDuckGo as fallback."""
@@ -8240,7 +8248,7 @@ index 0e69d25..18f0b99 100644
          results = []
          for r in raw_results:
              title = r.get("title", "Untitled")
-@@ -646,7 +673,96 @@ class WebSearchTool(BaseTool):
+@@ -646,9 +674,146 @@ class WebSearchTool(BaseTool):
              results.append(f"### {title}\nSource: {url}\nSummary: {snippet}")
  
          formatted = "\n\n---\n\n".join(results)
@@ -8335,10 +8343,60 @@ index 0e69d25..18f0b99 100644
 +            most = 5
 +        rows = web[:most] + fresh[: 2 if web else 3] + ([] if len(web) >= 3 else facts)
 +        return "\n\n---\n\n".join(f"### {t}\nSource: {u}\nSummary: {d}" for t, u, d in rows)
++
++    # questions whose answer is in the last days' news: "who won the last match", "latest ...", "results of ..."
++    _RECENT = re.compile(r"\b(latest|newest|today|yesterday|this week|breaking|news|headlines?|who won|last (match|game|race|series)|(match|game|race|election) results?|scores?|launch(ed|es)?)\b", re.I)
++
++    @staticmethod
++    def _newest_news(query: str, most: int = 6) -> str:
++        """Google News for the question, newest first: the web results mix last month's match with yesterday's."""
++        import html
++        from datetime import datetime, timedelta, timezone
++        from email.utils import parsedate_to_datetime
++
++        import httpx
++
++        page = httpx.get("https://news.google.com/rss/search", params={"q": query, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
++                         headers={"User-Agent": "Mozilla/5.0"}, timeout=6, follow_redirects=True)
++        now, rows = datetime.now(timezone.utc), []
++        for item in re.findall(r"<item>(.*?)</item>", page.text, re.S)[:40]:
++            part = {k: html.unescape((re.search(rf"<{k}[^>]*>(.*?)</{k}>", item, re.S) or ["", ""])[1]).strip() for k in ("title", "pubDate")}
++            try:
++                at = parsedate_to_datetime(part["pubDate"])
++            except (TypeError, ValueError):
++                continue
++            if part["title"] and now - timedelta(days=14) < at:
++                rows.append((at, part["title"]))
++        rows.sort(reverse=True)
++        if not rows:
++            return ""
++        return ("### News of the last days, newest first (today is " + now.astimezone().strftime("%d %B %Y") + "; for \"the last\" or \"latest\" the newest one counts)\n"
++                + "\n".join(f"- {at.astimezone():%d %b %Y}: {title}" for at, title in rows[:most]))
  
      def execute(self, **params: Any) -> ToolResult:
++        query = str(params.get("query") or "")
++        if not query or self._extract_url(query) or not self._RECENT.search(query):
++            return self._search(**params)
++        from concurrent.futures import ThreadPoolExecutor
++
++        with ThreadPoolExecutor(1) as pool:                # at the same time as the search itself
++            job = pool.submit(self._newest_news, query)
++            result = self._search(**params)
++            try:
++                news = job.result(timeout=8)
++            except Exception as exc:  # noqa: BLE001  - the search result alone is still an answer
++                logger.info("news for the search: nothing (%s)", type(exc).__name__)
++                news = ""
++        if not news:
++            return result
++        content = f"{news}\n\n---\n\n{result.content}" if result.success else news
++        return ToolResult(tool_name="web_search", content=content, success=True, metadata=result.metadata)
++
++    def _search(self, **params: Any) -> ToolResult:
          query = params.get("query", "")
-@@ -721,6 +837,10 @@ class WebSearchTool(BaseTool):
+         if not query:
+             return ToolResult(
+@@ -721,6 +886,10 @@ class WebSearchTool(BaseTool):
          if engine == "duckduckgo":
              return self._duckduckgo_result(query, max_results)
  
@@ -8349,7 +8407,7 @@ index 0e69d25..18f0b99 100644
          try:
              if engine == "youcom":
                  return self._youcom_search(query, max_results)
-@@ -733,6 +853,8 @@ class WebSearchTool(BaseTool):
+@@ -733,6 +902,8 @@ class WebSearchTool(BaseTool):
              reason = str(exc)
          except Exception as exc:  # engine SDKs raise their own error types
              reason = f"{type(exc).__name__}: {exc}"
@@ -8358,7 +8416,7 @@ index 0e69d25..18f0b99 100644
  
          # Falling back is a degradation in result quality, so say so at WARNING
          # rather than DEBUG — a typo'd key used to look like a quiet install.
-@@ -805,8 +927,7 @@ class WebSearchTool(BaseTool):
+@@ -805,8 +976,7 @@ class WebSearchTool(BaseTool):
              return ToolResult(
                  tool_name="web_search",
                  content=(

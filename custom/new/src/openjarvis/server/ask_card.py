@@ -140,7 +140,7 @@ def clip(text: str, room: int) -> str:
 ASKS = re.compile(r"\b(which (one|of (these|those|them|the)|option|do you|would you|should|version|way|approach|plan)|would you (like|prefer|rather)|do you (want|prefer)|"
                   r"should i|shall i|want me to|what would you like|how (would you like|do you want|should i)|your (call|choice|pick|decision)|"
                   r"(tell me|let me know|say) which|pick (one|a)|choose (one|a|between)|can i|may i|is it ok(ay)?)\b", re.I)
-IDLE = re.compile(r"\b(something else|anything else|move on|leave it|another (topic|question|subject)|that('s| is) (all|enough)|stop here)\b", re.I)      # "shall we move on?" is an offer, not a choice
+IDLE = re.compile(r"\b(something else|anything else|move on|leave it|another (topic|question|subject)|that('s| is) (all|enough)|stop here|(more|further) (details?|information|info|about|on)|(go|dig) (into|deeper)|(hear|know|learn|read|see) more|expand on|elaborate)\b", re.I)      # "shall we move on?" is an offer, not a choice
 LISTED = re.compile(r"^\s*(?:[-*•]|\(?(?:\d|[A-Fa-f])[.):])\s+\S", re.M)
 
 
