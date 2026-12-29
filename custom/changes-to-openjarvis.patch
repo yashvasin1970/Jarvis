@@ -4535,7 +4535,7 @@ index 6a418a9..24139ce 100644
          return True
      current = _linux_process_identity(pid)
 diff --git a/src/openjarvis/cli/serve.py b/src/openjarvis/cli/serve.py
-index 950b279..f54021d 100644
+index 950b279..adf18be 100644
 --- a/src/openjarvis/cli/serve.py
 +++ b/src/openjarvis/cli/serve.py
 @@ -143,6 +143,11 @@ def serve(
@@ -4550,7 +4550,7 @@ index 950b279..f54021d 100644
      print_banner(quiet=(ctx.obj or {}).get("quiet", False))
      console = Console(stderr=True)
  
-@@ -307,6 +312,81 @@ def serve(
+@@ -307,6 +312,85 @@ def serve(
      # Resolve agent
      agent = None
      agent_key = agent_name or config.server.agent
@@ -4570,6 +4570,10 @@ index 950b279..f54021d 100644
 +        import openjarvis.tools.jarvis_calls  # noqa: F401  (call_me, missed_calls: 2026-12-23)
 +        import openjarvis.tools.jarvis_buddy  # noqa: F401  (floating buddy: visual_explain, buddy_settings: 2026-12-11)
 +        import openjarvis.tools.jarvis_create  # noqa: F401  (deep_research, audio_overview, make_app: 2026-12-14)
++        try:  # self-upgrade up-20261229-100252
++            import openjarvis.tools.jarvis_self_installed_apps  # noqa: F401
++        except Exception as _up_exc:  # noqa: BLE001
++            __import__('logging').getLogger('openjarvis').warning('Self-upgrade openjarvis.tools.jarvis_self_installed_apps failed to load: %s', _up_exc)
 +        try:  # self-upgrade up-20261228-100215
 +            import openjarvis.tools.jarvis_self_air_quality  # noqa: F401
 +        except Exception as _up_exc:  # noqa: BLE001
@@ -4632,7 +4636,7 @@ index 950b279..f54021d 100644
      # Tool instances resolved for the primary agent are reused below to build
      # the scheduler's ToolExecutor — avoiding a second full SystemBuilder.build()
      # (which would re-discover the engine, re-resolve tools, re-open the channel,
-@@ -365,6 +445,7 @@ def serve(
+@@ -365,6 +449,7 @@ def serve(
                              tool
                              for tool in managed_mcp_tools
                              if tool.spec.name in allowed
@@ -4640,7 +4644,7 @@ index 950b279..f54021d 100644
                          ]
                      if mcp_tools:
                          existing = {t.spec.name for t in tools}
-@@ -683,9 +764,73 @@ def serve(
+@@ -683,9 +768,73 @@ def serve(
                      agent_scheduler.register_agent(ag["id"])
              agent_scheduler.start()
              console.print("  Scheduler: [cyan]active[/cyan]")
@@ -4714,7 +4718,7 @@ index 950b279..f54021d 100644
      # --- Channel Gateway: API key, sessions, ChannelBridge ---
      import os as _os
  
-@@ -774,7 +919,7 @@ def serve(
+@@ -774,7 +923,7 @@ def serve(
      )
  
      console.print(

@@ -58,6 +58,14 @@ def creds() -> dict:
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
                 out[k.strip().upper()] = v.strip().strip("\"'").strip()
+    # 2026-12-29: that file was once overwritten with other text; Jarvis's own Gmail connection (Data sources) still had the sign-in
+    if not (out.get("GMAIL_ADDRESS") and out.get("GMAIL_APP_PASSWORD")):
+        try:
+            d = json.loads((Path.home() / ".openjarvis" / "connectors" / "gmail_imap.json").read_text(encoding="utf-8"))
+            if d.get("email") and d.get("password"):
+                out["GMAIL_ADDRESS"], out["GMAIL_APP_PASSWORD"] = str(d["email"]), str(d["password"])
+        except (OSError, ValueError, AttributeError):
+            pass
     return out
 
 

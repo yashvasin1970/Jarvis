@@ -2,6 +2,17 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.29] - 2026-12-29
+
+### Added
+- For people with their own private phone app: `CLOUD_COPY=on` in JARVIS-SETTINGS.txt keeps a copy of what Jarvis remembers, your
+  notes and the last 30 days of your inbox in your own cloud, so he knows them with the PC off. It is off by default. Passwords,
+  keys, card and ID numbers, and the text of emails with codes are left out.
+- Installed programs: Jarvis gave himself an ability that lists the programs on the PC, with size and date (read-only).
+
+### Fixed
+- Email works again when GOOGLE-ACCOUNT.txt lost its Gmail lines but Gmail is connected under Data sources.
+
 ## [2026.12.28.1] - 2026-12-28
 
 ### Fixed

@@ -482,6 +482,10 @@ def _daily_jobs(n: int) -> None:
     # notes index: 5 minutes after start, then every 6 hours (only changed files are read)
     if n == 3 or (n > 3 and n % 360 == 3):
         threading.Thread(target=jm.build_index, name="notes-index", daemon=True).start()
+    # the phone app's copy of memory, notes and email, for when this PC is off (only if the user turned it on)
+    if n >= 5 and n % 15 == 5:
+        from openjarvis.server import cloud_copy
+        cloud_copy.start_run()
     # deadline radar: once a day, after the morning gathering time (default 07:00) + 10 minutes
     try:
         hh, mm = (int(x) for x in _setting("COMMAND_SCOUT_AT", "07:00").split(":")[:2])

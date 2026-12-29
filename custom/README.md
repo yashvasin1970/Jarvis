@@ -3,7 +3,7 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 84, in [`new/`](new)
+- **New files:** 86, in [`new/`](new)
 - **Changed upstream files:** 77, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
@@ -81,6 +81,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`attachments_router.py`](new/src/openjarvis/server/attachments_router.py) | Files added to a chat |
 | [`chat_context.py`](new/src/openjarvis/server/chat_context.py) | Two kinds of context for each chat message. |
 | [`chat_sync_router.py`](new/src/openjarvis/server/chat_sync_router.py) | Chats shared between the PC and the phone. |
+| [`cloud_copy.py`](new/src/openjarvis/server/cloud_copy.py) | A copy of the user's memory, notes and recent email for the phone app, so Jarvis knows them with the PC off. |
 | [`command_router.py`](new/src/openjarvis/server/command_router.py) | Data for the Command center |
 | [`corrections.py`](new/src/openjarvis/server/corrections.py) | Learn permanently from the user's corrections. |
 | [`deep_trainer.py`](new/src/openjarvis/server/deep_trainer.py) | Jarvis's own neural network, trained on this PC from what worked. |
@@ -130,6 +131,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | [`jarvis_self_coin_flip.py`](new/src/openjarvis/tools/jarvis_self_coin_flip.py) | Flips a coin |
 | [`jarvis_self_days_until.py`](new/src/openjarvis/tools/jarvis_self_days_until.py) | Counts the days until a date |
 | [`jarvis_self_follow_topic.py`](new/src/openjarvis/tools/jarvis_self_follow_topic.py) | follow_topic |
+| [`jarvis_self_installed_apps.py`](new/src/openjarvis/tools/jarvis_self_installed_apps.py) |  |
 | [`jarvis_self_network_status.py`](new/src/openjarvis/tools/jarvis_self_network_status.py) |  |
 | [`jarvis_self_pick_random.py`](new/src/openjarvis/tools/jarvis_self_pick_random.py) | Picks one of several options |
 | [`jarvis_self_qr.py`](new/src/openjarvis/tools/jarvis_self_qr.py) | jarvis_self_qr |
