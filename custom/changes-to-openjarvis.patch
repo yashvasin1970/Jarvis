@@ -7593,7 +7593,7 @@ index 8955fc5..b7a1414 100644
              self._ensure_model()
              return True
 diff --git a/src/openjarvis/speech/kokoro_tts.py b/src/openjarvis/speech/kokoro_tts.py
-index 6c553f6..68a9e32 100644
+index 6c553f6..fb57f29 100644
 --- a/src/openjarvis/speech/kokoro_tts.py
 +++ b/src/openjarvis/speech/kokoro_tts.py
 @@ -17,7 +17,9 @@ import builtins
@@ -7884,7 +7884,7 @@ index 6c553f6..68a9e32 100644
              shim = types.ModuleType("spacy")
              owner = threading.get_ident()
              original_import = builtins.__import__
-@@ -98,13 +351,61 @@ def _import_kokoro() -> Any:
+@@ -98,13 +351,75 @@ def _import_kokoro() -> Any:
                      builtins.__import__ = original_import
              kokoro._openjarvis_spacy_error = str(spacy_error)
              logger.warning(
@@ -7903,8 +7903,22 @@ index 6c553f6..68a9e32 100644
 +    again without restarting Jarvis.
 +
 +    2026-12-25: only one more try, then speech/word_roles.py does spaCy's small job (it can't be blocked)."""
-+    if _load_real_spacy(kokoro):
-+        return True
++    return _load_real_spacy(kokoro) or _use_word_reader(kokoro, kokoro._openjarvis_spacy_error)
++
++
++def _windows_blocked(exc: BaseException | None) -> bool:
++    """Did Smart App Control stop a file somewhere behind this error?"""
++    seen = 0
++    while exc is not None and seen < 10:
++        text = str(exc)
++        if "Application Control" in text or "4551" in text or "binary incompatibility" in text:
++            return True
++        exc, seen = exc.__cause__ or exc.__context__, seen + 1
++    return False
++
++
++def _use_word_reader(kokoro: Any, reason: Any) -> bool:
++    """English without spaCy: speech/word_roles.py takes its place until Jarvis starts again."""
 +    try:
 +        import misaki.en as misaki_en
 +
@@ -7914,7 +7928,7 @@ index 6c553f6..68a9e32 100644
 +        logger.exception("The word reader couldn't take over from spaCy")
 +        return False
 +    logger.warning("English voice: Jarvis's own word reader is used (Windows blocks spaCy: %s)",
-+                   str(kokoro._openjarvis_spacy_error)[:120])
++                   str(reason)[:120])
 +    kokoro._openjarvis_spacy_error = None
 +    return True
 +
@@ -7948,7 +7962,7 @@ index 6c553f6..68a9e32 100644
  @TTSRegistry.register("kokoro")
  class KokoroTTSBackend(TTSBackend):
      """Kokoro TTS — local open-source voice synthesis, multilingual."""
-@@ -159,7 +460,7 @@ class KokoroTTSBackend(TTSBackend):
+@@ -159,7 +474,7 @@ class KokoroTTSBackend(TTSBackend):
                  ) from exc
              if lang_code in {"a", "b"} and getattr(
                  kokoro, "_openjarvis_spacy_error", None
@@ -7957,7 +7971,29 @@ index 6c553f6..68a9e32 100644
                  raise RuntimeError(
                      "English Kokoro voices require a working spaCy installation: "
                      f"{kokoro._openjarvis_spacy_error}"
-@@ -280,6 +581,17 @@ class KokoroTTSBackend(TTSBackend):
+@@ -167,7 +482,20 @@ class KokoroTTSBackend(TTSBackend):
+             try:
+                 # KModel is language-blind and is by far the heaviest part of
+                 # Kokoro. Reuse one model across every language pipeline.
+-                pipeline = KPipeline(lang_code=lang_code, model=self._ensure_model())
++                model = self._ensure_model()
++                try:
++                    pipeline = KPipeline(lang_code=lang_code, model=model)
++                except Exception as exc:  # noqa: BLE001
++                    # 2026-12-29: spaCy itself loaded, but Windows blocked a file of one of its add-ons
++                    # while the English model was opened (curated_tokenizers._spp), and he spoke with the
++                    # Windows voice for 10 minutes. His own word reader takes over here too.
++                    if (
++                        lang_code not in {"a", "b"}
++                        or not _windows_blocked(exc)
++                        or not _use_word_reader(kokoro, exc)
++                    ):
++                        raise
++                    pipeline = KPipeline(lang_code=lang_code, model=model)
+             except ImportError as exc:
+                 # Kokoro loads language-specific G2P resources at init time and
+                 # several languages need extra dependencies that aren't pulled in
+@@ -280,6 +608,17 @@ class KokoroTTSBackend(TTSBackend):
              )
  
          combined = np.concatenate(samples)
@@ -7975,7 +8011,7 @@ index 6c553f6..68a9e32 100644
          buf = io.BytesIO()
          sf.write(buf, combined, 24000, format=output_format.upper())
          buf.seek(0)
-@@ -328,6 +640,17 @@ class KokoroTTSBackend(TTSBackend):
+@@ -328,6 +667,17 @@ class KokoroTTSBackend(TTSBackend):
          ]
  
      def health(self) -> bool:

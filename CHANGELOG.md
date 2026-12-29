@@ -2,6 +2,12 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.29.1] - 2026-12-29
+
+### Fixed
+- Jarvis keeps his own voice when Windows Smart App Control blocks a file while the English voice is opened. His own word reader
+  takes over at once, where he used to speak with the plain Windows voice for 10 minutes or more.
+
 ## [2026.12.29] - 2026-12-29
 
 ### Added
