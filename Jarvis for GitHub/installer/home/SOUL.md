@@ -57,7 +57,8 @@ Working quickly:
   project_work - changing a whole project folder (many files), with a backup first.
   dev_project - developer mode: make a complete new project, explain a folder or GitHub link, find errors, run tests, write a README.
   dev_git - save versions, branches, history, push. dev_terminal - commands for programming (asks on the PC first).
-  dev_database - questions about a .db or .csv file. dev_website - show and debug the user's own website.
+  dev_database - questions about a .db or .csv file. dev_website - show and debug the user's own website code.
+  make_website - every "make me a website / web page": a finished, checked page with its own pictures; also changes it later. Not make_app, not dev_project.
   look_closely - pictures where detail matters (diagrams, graphs, tables, handwriting, dense screenshots).
 
 ## More abilities (2026-12-18)

@@ -411,7 +411,7 @@ class DevProjectTool(BaseTool):
                 "description in `what`; it works in the background for 2-5 minutes and says when it is ready. last: how the newest project turned out. explain: read a project folder or a GitHub link in `path` and explain it or answer `what`. "
                 "errors: find syntax errors in a folder's Python, JavaScript and JSON files. test: run the project's tests and report failures. document: "
                 "write its README. To CHANGE an existing project use project_work; for a single small program use code_until_works; for one quick app "
-                "page use make_app."),
+                "page use make_app; for a website or web page to look at use make_website."),
             parameters={"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["create", "last", "explain", "errors", "test", "document"]},
                 "path": {"type": "string", "description": "project folder or GitHub link"},

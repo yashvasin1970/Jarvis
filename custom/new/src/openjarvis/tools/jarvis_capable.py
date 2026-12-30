@@ -182,7 +182,7 @@ PLAN_PROMPT = (
     "You plan a big job for Jarvis, a personal AI assistant on the user's Windows PC. Jarvis has tools for: web "
     "search and reading pages, files and folders (read/write/edit/move anywhere), running PowerShell commands "
     "(shell_exec), running Python (run_code), opening apps and websites, making documents, images, apps "
-    "(make_app), deep research, email drafts, calendar, reminders, the memory map, and more.\n"
+    "(make_app), websites (make_website), deep research, email drafts, calendar, reminders, the memory map, and more.\n"
     "Split the job into 3-10 concrete steps, in order. Each step is ONE instruction Jarvis can carry out in one "
     "go with his tools, and says what it should produce (a file path, an answer, a list). Put results in "
     "Desktop\\JARVIS\\Tasks\\<short-task-name> unless the user named a place. Never delete the user's files - "

@@ -60,6 +60,10 @@ def tidy(text: str, earlier: list[str] | None = None) -> str:
     t = " ".join(t.split()).strip("\"'`*\u201c\u201d\u2018\u2019 ").rstrip(".")
     if not 3 <= len(t) <= 90 or len(t.split()) > 14 or re.search(BAD, t, re.I) or re.search(RISKY, t, re.I) or re.search(r"[<>{}\[\]|]|https?:", t):
         return ""
+    # "phone number is 9876543210": nobody had said that number, and one tap would have put it on a website (30-12)
+    said = re.sub(r"[\s()+-]", "", " ".join(earlier or []).lower())
+    if any(re.sub(r"[\s()+-]", "", x.lower()) not in said for x in re.findall(r"\+?\d[\d\s()-]{4,}\d|\S+@\S+", t)):
+        return ""
     plain = re.sub(r"\W+", " ", t.lower()).strip()
     return "" if any(re.sub(r"\W+", " ", e.lower()).strip() == plain for e in (earlier or [])) else t
 

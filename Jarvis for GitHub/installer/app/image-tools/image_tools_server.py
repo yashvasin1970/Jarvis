@@ -29,7 +29,6 @@ import base64
 import ctypes  # noqa: F401  (also used by look_at_screen)
 import json
 import os
-import random
 import re
 import sys
 import time
@@ -47,15 +46,12 @@ API = "https://ai.api.nvidia.com/v1/genai/"
 # ~1 megapixel each (the hosted models' limit); wide/tall are 16:9 / 9:16.
 SHAPES = {"square": (1024, 1024), "wide": (1360, 768), "tall": (768, 1360)}
 # 2026-12-01: NVIDIA now refuses a "seed" field on these models (422 extra_forbidden), so none is sent.
+# 2026-12-30: flux.1-schnell and flux.1-dev are gone (HTTP 410 since 2026-12-06).
 MODELS = [
     ("black-forest-labs/flux-3-image-klein", lambda p, w, h, s: {"prompt": p, "width": w, "height": h,
                                                                "steps": 50}, 90),
     ("black-forest-labs/flux.2-klein-4b", lambda p, w, h, s: {"prompt": p, "width": w, "height": h,
                                                             "steps": 4}, 90),
-    ("black-forest-labs/flux.1-schnell", lambda p, w, h, s: {"prompt": p, "width": w, "height": h,
-                                                           "steps": 4}, 120),
-    ("black-forest-labs/flux.1-dev", lambda p, w, h, s: {"prompt": p, "mode": "base", "cfg_scale": 3.5,
-                                                       "width": w, "height": h, "steps": 30}, 150),
 ]
 
 
@@ -101,12 +97,50 @@ def generate(model: str, body: dict, timeout: float) -> bytes:
     return base64.b64decode(art["base64"])
 
 
-def flux_size(w: int, h: int) -> tuple[int, int]:
-    """FLUX.3 size with the photo's shape: <= ~1 megapixel, sides multiples of 16."""
-    r = max(0.5, min(2.0, w / max(h, 1)))
-    hh = int((1_040_000 / r) ** 0.5) // 16 * 16
-    ww = int(r * hh) // 16 * 16
-    return max(512, ww), max(512, hh)
+# ---- the picture studio (2026-12-30): with the phone app set up, pictures come from its cloud (jarvis-lite, cloud/pictures.js):
+# an art director writes the prompt, one of two painters paints, a second AI checks words and amounts and has it painted again.
+# NVIDIA's own painters turned down every order that day. Without the phone app NVIDIA is asked directly, as before.
+LITE = ROOT / "jarvis-lite"
+LAST_PICTURE = ROOT / "data" / "last-picture.txt"       # the last one he painted, for "make it night"
+
+
+def has_studio() -> bool:
+    return (LITE / "URL.txt").exists() and (LITE / "ACCESS-CODE.txt").exists()
+
+
+def studio(body: dict, timeout: float = 150) -> dict:
+    """{b64, note} or {error}; raises when the cloud cannot be reached or does not know pictures yet."""
+    site = (LITE / "URL.txt").read_text(encoding="utf-8-sig").strip().rstrip("/")
+    if not site.startswith("https://"):
+        raise ValueError("the phone app's address must start with https://")
+    req = urllib.request.Request(f"{site}/api/picture", method="POST", data=json.dumps(body).encode("utf-8"), headers={
+        "content-type": "application/json", "user-agent": "Jarvis",
+        "x-access-code": (LITE / "ACCESS-CODE.txt").read_text(encoding="utf-8-sig").strip()})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        d = json.loads(r.read())
+    if not d.get("b64") and not d.get("error"):
+        raise RuntimeError("no picture came back")
+    return d
+
+
+def paint(prompt: str, shape: str) -> bytes:
+    """One painting of a finished prompt (a restyled photo, a picture for a website): the studio, then NVIDIA directly."""
+    why = []
+    if has_studio():
+        try:
+            d = studio({"prompt": prompt[:1800], "shape": shape, "quick": True}, 90)
+            if d.get("b64"):
+                return base64.b64decode(d["b64"])
+            why.append(str(d["error"]))
+        except Exception as exc:  # noqa: BLE001
+            why.append(f"studio: {exc.__class__.__name__}")
+    if not why or "studio:" in why[0]:          # the studio has asked NVIDIA already
+        for model, make_body, timeout in MODELS:
+            try:
+                return generate(model, make_body(prompt[:2000], *SHAPES[shape], 0), timeout)
+            except Exception as exc:  # noqa: BLE001
+                why.append(f"{model.split('/')[1]}: {'the safety filter blocked it' if isinstance(exc, PermissionError) else exc.__class__.__name__}")
+    raise RuntimeError("; ".join(why))
 
 
 # ---- photo editing (added 2026-11-07) --------------------------------------------------
@@ -292,20 +326,12 @@ def tool_restyle_photo(path: str, style: str, open: bool = True) -> str:  # noqa
         desc = describe_photo(src)
     except Exception as exc:  # noqa: BLE001
         return f"Couldn't look at the photo right now ({exc.__class__.__name__}). Try again in a minute."
-    w, h = flux_size(*size)
+    ratio = size[0] / max(size[1], 1)
     prompt = f"{desc}\n\nRender this exact scene as: {style}. Keep the same subjects, poses, composition and colours."
-    seed = random.randint(1, 2_000_000_000)
-    problems = []
-    for model, make_body, timeout in MODELS:
-        try:
-            img = generate(model, make_body(prompt[:2000], w, h, seed), timeout)
-            break
-        except PermissionError as exc:
-            return f"{exc}. Try a different style."
-        except Exception as exc:  # noqa: BLE001
-            problems.append(f"{model.split('/')[1]}: {exc.__class__.__name__}")
-    else:
-        return "Couldn't create the restyled picture right now (" + "; ".join(problems) + ")."
+    try:
+        img = paint(prompt, "wide" if ratio > 1.2 else "tall" if ratio < 0.83 else "square")
+    except RuntimeError as exc:
+        return f"Couldn't create the restyled picture right now ({exc})."
     from PIL import Image
     import io
 
@@ -1579,39 +1605,73 @@ def tool_create_document(title: str, content: str, kind: str = "word", open: boo
 
 # ---- tool ------------------------------------------------------------------------
 
-def tool_create_image(prompt: str, shape: str = "square", open: bool = True) -> str:  # noqa: A002
+def tool_create_image(prompt: str, shape: str = "", open: bool = True, change_last: bool = False) -> str:  # noqa: A002
     prompt = (prompt or "").strip()
     if not prompt:
         return "Please describe the picture to make."
-    w, h = SHAPES.get((shape or "square").lower().strip(), SHAPES["square"])
-    seed = random.randint(1, 2_000_000_000)    # a new variation every time ("make another one")
-    problems = []
-    for model, make_body, timeout in MODELS:
+    shape = (shape or "").lower().strip()
+    img, note, problems = None, "", []
+    before = None
+    if change_last:
         try:
-            t = time.time()
-            img = generate(model, make_body(prompt[:2000], w, h, seed), timeout)
-        except PermissionError as exc:
-            return f"{exc}. Try describing it differently."
+            before = Path(LAST_PICTURE.read_text(encoding="utf-8").strip())
+        except OSError:
+            before = None
+        if not before or not before.is_file():
+            return "There is no earlier picture of yours to change. Ask what the whole picture should show and make a new one."
+        if not has_studio():
+            return "Changing a finished picture needs the phone app's cloud, which is not set up here. Paint a new one instead: describe the whole picture with the change in it."
+    if has_studio():
+        body = {"prompt": prompt[:1500], "shape": shape}
+        if before:
+            from PIL import Image
+            import io
+
+            im = Image.open(before).convert("RGB")
+            body["shape"] = "wide" if im.width > im.height * 1.2 else "tall" if im.height > im.width * 1.2 else "square"
+            im.thumbnail((512, 512))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=88)
+            body["picture"] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        try:
+            d = studio(body)
+            if d.get("error"):
+                return str(d["error"])
+            img, note = base64.b64decode(d["b64"]), str(d.get("note") or "")
+        except Exception as exc:  # noqa: BLE001 - no internet, an old phone app: NVIDIA directly
+            problems.append(f"studio: {exc.__class__.__name__}")
+            if before:
+                return "The picture could not be changed just now (" + problems[0] + "). Try again in a minute."
+    for model, make_body, timeout in MODELS if img is None else []:
+        try:
+            img = generate(model, make_body(prompt[:2000], *SHAPES.get(shape, SHAPES["square"]), 0), timeout)
+            break
+        except PermissionError:
+            problems.append(f"{model.split('/')[1]}: the safety filter blocked it")
         except urllib.error.HTTPError as exc:
             problems.append(f"{model.split('/')[1]}: HTTP {exc.code}")
-            continue
         except Exception as exc:  # noqa: BLE001 - timeouts, network, odd replies: try the next model
             problems.append(f"{model.split('/')[1]}: {exc.__class__.__name__} {exc}".strip())
-            continue
-        folder = desktop() / "Images"            # Desktop\Images (user's choice, 2026-11-07)
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{slug(prompt)}-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
-        path.write_bytes(img)
-        if open:
-            os.startfile(str(path))
-        # The user asked (2026-11-07) that replies not mention where pictures are
-        # stored. The path stays in the result so Jarvis can still use the file
-        # (e.g. in a website) or answer "where is it?".
-        return ("Picture created" + (" and now open on screen." if open else " and saved.")
-                + f" [Internal file path, for your use only: {path}] Do NOT mention the file "
-                "name, folder, path or where it is saved in your reply, unless the user asks "
-                "where it is or the path is needed for something they asked for.")
-    return "Couldn't create the picture right now (" + "; ".join(problems) + "). Try again in a minute."
+    if img is None:
+        return "Couldn't create the picture right now (" + "; ".join(problems) + "). Try again in a minute."
+    folder = desktop() / "Images"            # Desktop\Images (user's choice, 2026-11-07)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{slug(prompt)}-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
+    path.write_bytes(img)
+    try:
+        LAST_PICTURE.parent.mkdir(exist_ok=True)
+        LAST_PICTURE.write_text(str(path), encoding="utf-8")
+    except OSError:
+        pass
+    if open:
+        os.startfile(str(path))
+    # The user asked (2026-11-07) that replies not mention where pictures are
+    # stored. The path stays in the result so Jarvis can still use the file
+    # (e.g. in a website) or answer "where is it?".
+    return ("Picture created" + (" and now open on screen." if open else " and saved.")
+            + f" [Internal file path, for your use only: {path}] Do NOT mention the file "
+            "name, folder, path or where it is saved in your reply, unless the user asks "
+            "where it is or the path is needed for something they asked for." + (" " + note if note else ""))
 
 
 # ---- Code runner (2026-11-29, "make it like other AI models": like ChatGPT's data analysis) -------
@@ -1656,6 +1716,11 @@ def tool_run_code(code: str, files: list | str = "", stdin: str = "", timeout: f
 TOOLS = {
     "create_image": (
         tool_create_image,
+        ("Create (draw/generate) a new picture, e.g. a photo, painting, logo, poster, card, wallpaper or illustration, or change the "
+         "last one you made (change_last: \"make it night\", \"remove the tree\"). Opens it on screen (don't tell the user where it is "
+         "saved unless they ask). Takes about 10-40 seconds. An art director turns the order into a rich prompt and checks the result, so "
+         "pass on EXACTLY what the user asked with every name, word and number they gave, in their meaning; do not decorate it. For a "
+         "website use make_website instead: it makes its own pictures.") if has_studio() else
         "Create (draw/generate) a new picture from a text description, e.g. a photo, painting, "
         "logo, poster or illustration. Saves it as a JPG and opens it on screen (don't tell "
         "the user where it is saved unless they ask). Each call makes a fresh variation. It cannot edit existing pictures. Takes "
@@ -1666,9 +1731,11 @@ TOOLS = {
         "watercolour, 3D render, flat vector logo...); colour palette; mood; fine details. "
         "Any words that must appear in the picture go in double quotes and should be short. "
         "Keep everything the user asked for; don't add text or people they didn't ask for.",
-        {"prompt": {"type": "string", "description": "The expanded, detailed scene description."},
+        {"prompt": {"type": "string", "description": "The order in full; for a change only what should be different." if has_studio()
+                    else "The expanded, detailed scene description."},
          "shape": {"type": "string", "enum": ["square", "wide", "tall"],
-                   "description": "square (default), wide (landscape/banner/wallpaper) or tall (phone/poster)."},
+                   "description": "square, wide (landscape/banner/wallpaper) or tall (phone/poster); leave out if the user did not say."},
+         "change_last": {"type": "boolean", "description": "true = change the last picture you made instead of painting a new one"},
          "open": {"type": "boolean", "description": "Open it on screen afterwards (default true)."}},
         ["prompt"],
     ),

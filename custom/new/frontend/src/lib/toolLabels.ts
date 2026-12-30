@@ -40,6 +40,7 @@ const LABELS: Record<string, string> = {
   deep_research: 'Researching it in depth',
   audio_overview: 'Making the audio overview',
   make_app: 'Making the app',
+  make_website: 'Building the website',
   upgrade_myself: 'Upgrading himself',
   days_until: 'Counting the days',
   daily_learning: 'Checking what he learned',

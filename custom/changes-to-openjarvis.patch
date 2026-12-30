@@ -4491,10 +4491,10 @@ index 0055dc6..e542051 100644
  if __name__ == "__main__":
      main()
 diff --git a/src/openjarvis/cli/daemon_cmd.py b/src/openjarvis/cli/daemon_cmd.py
-index 6a418a9..24139ce 100644
+index 6a418a9..c6da541 100644
 --- a/src/openjarvis/cli/daemon_cmd.py
 +++ b/src/openjarvis/cli/daemon_cmd.py
-@@ -150,10 +150,39 @@ def _legacy_linux_daemon(pid: int) -> bool | None:
+@@ -150,10 +150,69 @@ def _legacy_linux_daemon(pid: int) -> bool | None:
      return bool(command) and command[0] == "serve"
  
  
@@ -4521,6 +4521,27 @@ index 6a418a9..24139ce 100644
 +        return None
 +
 +
++def _windows_started(pid: int) -> float | None:
++    """When a process started (seconds since 1970), or None when Windows does not say."""
++    import ctypes
++    from ctypes import wintypes
++
++    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
++    kernel.OpenProcess.restype = wintypes.HANDLE
++    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
++    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
++    handle = kernel.OpenProcess(0x1000, False, pid)
++    if not handle:
++        return None
++    try:
++        t = [wintypes.FILETIME() for _ in range(4)]
++        if not kernel.GetProcessTimes(handle, *[ctypes.byref(x) for x in t]):
++            return None
++        return ((t[0].dwHighDateTime << 32) + t[0].dwLowDateTime) / 1e7 - 11644473600
++    finally:
++        kernel.CloseHandle(handle)
++
++
  def _registered_pid_alive(pid: int) -> bool:
      """Reject reused Linux PIDs without comparing mutable wall-clock times."""
      if not _pid_alive(pid):
@@ -4529,13 +4550,22 @@ index 6a418a9..24139ce 100644
 +        # Local change (2026-12-02): Windows hands old process numbers to new programs, so a
 +        # registration left behind by a crash can point at, say, an Edge window and block every
 +        # start ("Another server is already registered"). Only a Python/jarvis process counts.
++        # 2026-12-30: after a reboot the number belonged to a Windows service, whose name Windows keeps
++        # to itself, and Jarvis stayed down. The user's own server can always be read, so no name = not ours;
++        # and whoever started after the registration was written is not the one who wrote it.
 +        name = _windows_image_name(pid)
-+        return name is None or name.startswith(("python", "pythonw", "jarvis"))
++        if name is None or not name.startswith(("python", "pythonw", "jarvis")):
++            return False
++        started = _windows_started(pid)
++        try:
++            return started is None or started <= _PID_FILE.stat().st_mtime + 5
++        except OSError:
++            return True
      if sys.platform != "linux":
          return True
      current = _linux_process_identity(pid)
 diff --git a/src/openjarvis/cli/serve.py b/src/openjarvis/cli/serve.py
-index 950b279..adf18be 100644
+index 950b279..b1eeeb2 100644
 --- a/src/openjarvis/cli/serve.py
 +++ b/src/openjarvis/cli/serve.py
 @@ -143,6 +143,11 @@ def serve(
@@ -4550,7 +4580,7 @@ index 950b279..adf18be 100644
      print_banner(quiet=(ctx.obj or {}).get("quiet", False))
      console = Console(stderr=True)
  
-@@ -307,6 +312,85 @@ def serve(
+@@ -307,6 +312,86 @@ def serve(
      # Resolve agent
      agent = None
      agent_key = agent_name or config.server.agent
@@ -4570,6 +4600,7 @@ index 950b279..adf18be 100644
 +        import openjarvis.tools.jarvis_calls  # noqa: F401  (call_me, missed_calls: 2026-12-23)
 +        import openjarvis.tools.jarvis_buddy  # noqa: F401  (floating buddy: visual_explain, buddy_settings: 2026-12-11)
 +        import openjarvis.tools.jarvis_create  # noqa: F401  (deep_research, audio_overview, make_app: 2026-12-14)
++        import openjarvis.tools.jarvis_website  # noqa: F401  (make_website: 2026-12-30)
 +        try:  # self-upgrade up-20261229-100252
 +            import openjarvis.tools.jarvis_self_installed_apps  # noqa: F401
 +        except Exception as _up_exc:  # noqa: BLE001
@@ -4636,7 +4667,7 @@ index 950b279..adf18be 100644
      # Tool instances resolved for the primary agent are reused below to build
      # the scheduler's ToolExecutor — avoiding a second full SystemBuilder.build()
      # (which would re-discover the engine, re-resolve tools, re-open the channel,
-@@ -365,6 +449,7 @@ def serve(
+@@ -365,6 +450,7 @@ def serve(
                              tool
                              for tool in managed_mcp_tools
                              if tool.spec.name in allowed
@@ -4644,7 +4675,7 @@ index 950b279..adf18be 100644
                          ]
                      if mcp_tools:
                          existing = {t.spec.name for t in tools}
-@@ -683,9 +768,73 @@ def serve(
+@@ -683,9 +769,73 @@ def serve(
                      agent_scheduler.register_agent(ag["id"])
              agent_scheduler.start()
              console.print("  Scheduler: [cyan]active[/cyan]")
@@ -4718,7 +4749,7 @@ index 950b279..adf18be 100644
      # --- Channel Gateway: API key, sessions, ChannelBridge ---
      import os as _os
  
-@@ -774,7 +923,7 @@ def serve(
+@@ -774,7 +924,7 @@ def serve(
      )
  
      console.print(

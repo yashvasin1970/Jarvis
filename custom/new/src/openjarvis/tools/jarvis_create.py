@@ -485,7 +485,7 @@ class MakeAppTool(BaseTool):
                 "the Desktop and opens it in the browser; it saves its data by itself. Also changes an app it "
                 "made before ('add a dark mode to my budget app') or lists them. Takes about 1-2 minutes in the "
                 "background; Jarvis says when it's ready. Use for 'make me an app ...', 'build a tracker for "
-                "...', 'create a small game ...'. Not for documents (create_document) or AI helpers "
+                "...', 'create a small game ...'. Not for a website, web page or landing page (make_website), documents (create_document) or AI helpers "
                 "(make_helper). After it returns, tell the user in one short sentence that you're building it."),
             parameters={"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["create", "change", "list"],

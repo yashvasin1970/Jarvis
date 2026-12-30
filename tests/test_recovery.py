@@ -2,10 +2,12 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tests._kit import APP, INSTALLER
+from tests._kit import APP, INSTALLER, ready
 
 
 @unittest.skipUnless(os.name == "nt", "Windows only")
@@ -74,3 +76,21 @@ class Recovery(unittest.TestCase):
             root = Path(t)
             (root / "previous-version" / "src").mkdir(parents=True)
             self.assertEqual(self.run_it("restore", root, root).returncode, 2)
+
+
+@unittest.skipUnless(os.name == "nt", "Windows only")
+class OldNumber(unittest.TestCase):
+    """After a reboot Windows gives the server's old process number to another program; Jarvis must start all the same."""
+
+    def test_only_the_server_itself_counts(self):
+        ready()
+        from openjarvis.cli import daemon_cmd
+
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(daemon_cmd, "_PID_FILE", Path(t) / "server.pid"):
+            daemon_cmd._PID_FILE.write_text(str(os.getpid()))
+            self.assertTrue(daemon_cmd._registered_pid_alive(os.getpid()))              # running, and it wrote the note itself
+            with mock.patch.object(daemon_cmd, "_windows_image_name", return_value=None):
+                self.assertFalse(daemon_cmd._registered_pid_alive(os.getpid()))         # a Windows service: its name is kept secret
+            old = time.time() - 86400
+            os.utime(daemon_cmd._PID_FILE, (old, old))
+            self.assertFalse(daemon_cmd._registered_pid_alive(os.getpid()))             # another Python, started after the note

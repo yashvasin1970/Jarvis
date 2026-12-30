@@ -2,6 +2,22 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.30] - 2026-12-30
+
+### Added
+- Websites: "make me a website for my bakery" now gives a finished page with its own painted pictures. Jarvis opens it hidden at PC
+  and phone size and repairs what he measures: text that cannot be read, overlaps, sideways scrolling, dead links, missing or
+  stretched pictures. Prices, phone numbers, addresses and years that nobody gave him become marked placeholders. "Make the header
+  blue" changes the last one and keeps the old version. The pages are saved in Desktop\Jarvis websites; nothing is put online.
+- For people with their own private phone app: pictures can be painted by its cloud, which checks lettering and counts, says honestly
+  when something is still wrong, and can change the last picture.
+
+### Fixed
+- Pictures: when one painter refuses or is switched off, the next one is tried. Two models that NVIDIA switched off are gone.
+- Jarvis starts again after a reboot when Windows has given his old process number to one of its own services. Before, he said
+  "Another server is already registered" and stayed down.
+- The grey suggestion in the message box never contains a phone number or address that nobody has said.
+
 ## [2026.12.29.1] - 2026-12-29
 
 ### Fixed
