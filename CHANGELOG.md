@@ -2,7 +2,7 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
-## [2026.12.30] - 2026-12-30
+## [2026.12.30.1] - 2026-12-30
 
 ### Added
 - Websites: "make me a website for my bakery" now gives a finished page with its own painted pictures. Jarvis opens it hidden at PC

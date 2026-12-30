@@ -1,4 +1,5 @@
 """Undoing an update: the old version, its settings and nothing else."""
+import importlib.util
 import os
 import subprocess
 import tempfile
@@ -83,8 +84,10 @@ class OldNumber(unittest.TestCase):
     """After a reboot Windows gives the server's old process number to another program; Jarvis must start all the same."""
 
     def test_only_the_server_itself_counts(self):
-        ready()
-        from openjarvis.cli import daemon_cmd
+        # the one file by itself: the whole command line would need packages that the tests do not install
+        spec = importlib.util.spec_from_file_location("daemon_cmd", ready() / "src" / "src" / "openjarvis" / "cli" / "daemon_cmd.py")
+        daemon_cmd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(daemon_cmd)
 
         with tempfile.TemporaryDirectory() as t, mock.patch.object(daemon_cmd, "_PID_FILE", Path(t) / "server.pid"):
             daemon_cmd._PID_FILE.write_text(str(os.getpid()))
