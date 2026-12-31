@@ -2,6 +2,13 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.31.3] - 2026-12-31
+
+### Added
+- The memory map in 3D. You are in the middle, each kind of memory is a planet with its memories on the ground, and arcs join the
+  memories that belong together. Drag to turn, scroll to zoom, click a planet and then a memory. The flat map is one click away.
+- Searching the memory map now shows a list of matches to pick from.
+
 ## [2026.12.31.2] - 2026-12-31
 
 ### Changed

@@ -5,14 +5,33 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory map - Jarvis</title>
 <!-- 2026-12-08, "i want a memory map": everything Jarvis knows about the user as connected memories.
-     Data: GET/POST /v1/memory-map (server/memory_map.py). Plain JS, no libraries. -->
+     Data: GET/POST /v1/memory-map (server/memory_map.py). Plain JS, no libraries.
+     2026-12-31: in 3D (Memory3D below); the flat map is still there behind the switch at the top. -->
 <style>
 :root{--bg:#05080d;--panel:#0b1220ee;--edge:#1d3a5c;--blue:#4cc3ff;--text:#e6f1ff;--muted:#8aa4c0;--bad:#ff5c6c}
 *{box-sizing:border-box}
+:root{color-scheme:dark}
 html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at center,#0a1628 0%,var(--bg) 70%);
   color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
 canvas#map{position:fixed;inset:0;width:100%;height:100%;cursor:grab;display:block}
 canvas#map.drag{cursor:grabbing}
+canvas#globe,canvas#names{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+canvas#globe{cursor:grab} canvas#globe:active{cursor:grabbing} canvas#names{pointer-events:none}
+canvas[hidden]{display:none!important}
+.switch{display:flex;border:1px solid var(--edge);border-radius:9px;overflow:hidden}
+.switch[hidden]{display:none}
+.switch button{border:0;border-radius:0;background:transparent;color:var(--muted);padding:7px 13px}
+.switch button[aria-pressed=true]{background:#18304d;color:var(--text)}
+.find{position:relative}
+.found{position:absolute;top:calc(100% + 6px);right:0;width:340px;max-height:min(420px,70vh);overflow:auto;background:#0b1220;border:1px solid var(--edge);
+  border-radius:12px;padding:6px;box-shadow:0 12px 40px #0009}
+.found[hidden]{display:none}
+.found button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:none;padding:7px 9px;border-radius:7px}
+.found button:hover,.found button:focus-visible{background:#18243a}
+.found i{width:9px;height:9px;border-radius:50%;flex:none}
+.found span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.found small,.found p{color:var(--muted)} .found p{margin:6px 9px}
+button:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .top{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:12px;padding:12px 18px;
   background:linear-gradient(#05080df0,#05080d00);z-index:3;flex-wrap:wrap}
 .top h1{margin:0;font-size:19px;font-weight:600;letter-spacing:.3px}
@@ -66,20 +85,24 @@ label.f + input,label.f + select{width:100%}
   border-radius:10px;padding:9px 16px;z-index:20;display:none;box-shadow:0 8px 30px #0008}
 .empty{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;color:var(--muted);text-align:center;z-index:2}
 .help{position:fixed;right:14px;bottom:14px;color:var(--muted);font-size:12px;z-index:3;text-align:right;line-height:1.6}
+.help button{display:block;margin:0 0 8px auto}
+.help button[hidden]{display:none}
 </style>
 </head>
 <body>
-<canvas id="map"></canvas>
+<canvas id="map" hidden></canvas>
+<canvas id="globe"></canvas><canvas id="names"></canvas>
 <div class="top">
   <a class="back" href="/" title="Back to the chat">← Chat</a>
   <div><h1>Memory <span>map</span></h1><div class="sub" id="sub">What Jarvis knows about you</div></div>
   <div class="grow"></div>
-  <input id="search" placeholder="Search memories…" autocomplete="off" aria-label="Search memories">
+  <div class="switch" id="switch" role="group" aria-label="How to show the map"><button id="to3d">3D</button><button id="toFlat">Flat</button></div>
+  <div class="find"><input id="search" placeholder="Search memories…" autocomplete="off" aria-label="Search memories"><div class="found" id="found" hidden></div></div>
   <button id="learnBtn" title="Read all your chats, your resume and certificates, Gmail and AI chat exports, and add what matters">Gather from everywhere</button>
   <button class="main" id="addBtn">+ Remember something</button>
 </div>
 <div class="kinds" id="kinds"></div>
-<div class="help">Click a memory to see it · drag to move · scroll to zoom</div>
+<div class="help"><button id="wholeBtn">Show the whole map</button><span id="helpText"></span></div>
 <div class="empty" id="empty"><div><b style="font-size:16px;color:var(--text)">Nothing here yet</b><br>Tell Jarvis about yourself, or press “+ Remember something”.</div></div>
 
 <aside class="panel" id="panel"></aside>
@@ -105,6 +128,194 @@ const COLORS = { me: '#e6f1ff', person: '#ff6b9a', study: '#4cc3ff', project: '#
 let KINDS = {}, nodes = [], links = [], byId = new Map(), hidden = new Set(), selected = null, hover = null, query = '';
 const view = { x: 0, y: 0, k: 1 };
 const cv = $('map'), ctx = cv.getContext('2d');
+
+/*MAP3D*/
+// The memory map in 3D (2026-12-31, "make the memory map as a 3D version"): You in the middle, a planet for each kind of
+// memory, the memories on its ground, and arcs between memories that belong together. Plain WebGL, no libraries. The phone
+// app takes this same block from here (jarvis-lite/build.py), so change it only here.
+// cv = the canvas for WebGL, ov = the canvas on top for names; o = {colors, names, light(), inset(), pick(id | null)}
+function Memory3D(cv, ov, o) {
+  const gl = cv.getContext('webgl', { alpha: false, antialias: true }); if (!gl) return null;
+  const ctx = ov.getContext('2d'), FOV = 45 * Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], sub = (a, b) => add(a, b, -1);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = (a) => Math.sqrt(dot(a, a)), mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const unit = (a) => mul(a, 1 / (len(a) || 1)), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const mix = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  let planets = [], pts = [], byId = new Map(), links = [], order = [], sig = '', sel = null, hits = null, hover = null, over = null;
+  let raw = null, nCross = 0, raf = 0, last = 0, touched = performance.now() - 2000, tween = null, on = false, fitD = 300, wide = true, dirty = true;
+  const cam = { T: [0, 0, 0], yaw: .5, pitch: .42, d: 300, ox: 0, oy: 0 }, goal = { yaw: .5, pitch: .42, d: 300 };
+  let home = null;                                  // the planet the camera circles (null: You)
+  let V = {};                                       // this frame's eye and directions
+
+  // ---- the programs on the graphics chip
+  const EYE = `precision highp float; uniform vec3 E,R,U,D; uniform vec2 F,O;
+    vec4 at(vec3 p){ vec3 v=p-E; float w=-dot(v,D); return vec4(dot(v,R)*F.x+O.x*w, dot(v,U)*F.y+O.y*w, w-1., w); }`;
+  const SRC = {
+    ball: [EYE + `attribute vec3 p,n,c; attribute vec2 s; uniform float H,side,least; varying vec3 vc; varying vec3 v;
+      void main(){ float f=dot(n,normalize(E-p)); vec4 q=at(p); float px=max(2.*s.x*H/q.w,least); gl_PointSize=px+1.; vc=c; v=vec3(px,s.y,abs(f));
+        gl_Position = side*f<0. || q.w<.5 ? vec4(2.,2.,2.,1.) : q; }`,
+      `precision highp float; varying vec3 vc,v; uniform vec3 bg; uniform float side,lit;
+      void main(){ vec2 d=(gl_PointCoord-.5)*2.; float r=length(d); if(r>1.) discard; float l=max(dot(vec3(d.x,-d.y,sqrt(1.-r*r)),vec3(-.45,.68,.58)),0.);
+        vec3 c=vc*(.5+.6*l)+pow(l,20.)*.35*lit; float a=1.-smoothstep(1.-3./(v.x+2.),1.,r);
+        if(v.y<.5){ c=mix(c,bg,.72); a*=.7; } if(side<0.){ c=mix(c,bg,.45); a*=.45; } gl_FragColor=vec4(c,a*smoothstep(0.,.12,v.z)); }`],
+    globe: [EYE + `attribute vec2 a; uniform vec3 C,X,Y; uniform float Q; varying vec3 w; void main(){ w=C+(X*a.x+Y*a.y)*Q; gl_Position=at(w); }`,
+      `precision highp float; varying vec3 w; uniform vec3 E,C,L,col,bg; uniform float rad,seed,sun,faint,lit;
+      void main(){ vec3 d=normalize(w-E), k=E-C; float b=dot(k,d), m=dot(k,k)-b*b, h=rad*rad-m;
+        if(h<0.){ float g=(sqrt(m)-rad)/rad; gl_FragColor=vec4(mix(col,vec3(1.),sun*.4),pow(max(0.,1.-g/mix(.32,.95,sun)),3.)*mix(.42,.8,sun)*faint); return; }
+        vec3 N=(k+d*(-b-sqrt(h)))/rad; float e=max(dot(N,-d),0.), l=max(dot(N,L),0.), rim=pow(1.-e,2.6);
+        vec3 q=N*3.1+seed; float land=sin(q.x*1.3+sin(q.y*1.7+seed)*1.4)*sin(q.y*1.5+sin(q.z*1.2)*1.6)+.45*sin(q.z*3.1+q.x*2.3)*sin(q.y*3.7);
+        land=smoothstep(.05,.2,land); vec3 c=mix(bg,col,(.09+.09*land)+.24*l)+col*rim*mix(-.1,.75,lit); if(sun>.5) c=mix(col,vec3(1.),.35+.5*e);
+        gl_FragColor=vec4(c,mix(.9,1.,sun)*mix(.6,1.,faint)); }`],
+    line: [EYE + `attribute vec3 p,n,c; attribute float a; uniform float dot_; varying vec4 vc;
+      void main(){ gl_Position=at(p); gl_PointSize=dot_; float f=dot(n,normalize(E-p)); vc=vec4(c,a*(dot(n,n)>.1?smoothstep(-.05,.3,f):1.)); }`,
+      `precision highp float; varying vec4 vc; void main(){ gl_FragColor=vc; }`] };
+  let P, buf;
+  function setup() {
+    P = {}; for (const [k, [v, f]] of Object.entries(SRC)) {
+      const g = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(g, x); }
+      gl.linkProgram(g); if (!gl.getProgramParameter(g, gl.LINK_STATUS)) { console.warn('3D map:', k, gl.getProgramInfoLog(g)); return false; }
+      const u = {}, a = {}; for (let i = gl.getProgramParameter(g, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(g, i).name; u[n] = gl.getUniformLocation(g, n); }
+      for (let i = gl.getProgramParameter(g, gl.ACTIVE_ATTRIBUTES); i--;) { const n = gl.getActiveAttrib(g, i).name; a[n] = gl.getAttribLocation(g, n); }
+      P[k] = { g, u, a };
+    }
+    buf = { ball: gl.createBuffer(), line: gl.createBuffer(), quad: gl.createBuffer(), star: gl.createBuffer() };
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const st = []; for (let i = 0; i < 700; i++) { const y = 1 - 2 * (i + .5) / 700, t = i * 2.39996 + Math.sin(i * 7.3), r = Math.sqrt(1 - y * y), b = .12 + .5 * Math.abs(Math.sin(i * 12.9)) ** 5; st.push(Math.cos(t) * r * 2600, y * 2600, Math.sin(t) * r * 2600, 0, 0, 0, .75, .87, 1, b); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.star); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(st), gl.STATIC_DRAW);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST); return true;
+  }
+  if (!setup()) return null;
+  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); cancelAnimationFrame(raf); raf = 0; P = null; });
+  cv.addEventListener('webglcontextrestored', () => { if (setup()) { upload(); ask(); } });
+
+  // ---- where everything stands
+  function data(nodes, ls) {
+    raw = [nodes, ls];
+    const s = nodes.map((n) => [n.id, n.kind, n.title, n.degree]).join() + ls.length, w = cv.clientWidth >= cv.clientHeight; if (s === sig && w === wide) return; const first = !sig; sig = s; wide = w;
+    const by = {}; nodes.forEach((n) => { if (n.kind !== 'me') (by[n.kind] = by[n.kind] || []).push(n); });
+    planets = Object.keys(by).sort((a, b) => by[b].length - by[a].length).map((k, i) => { const list = by[k].sort((a, b) => a.id - b.id), y = 1 - 2 * ((i * .618 + .3) % 1), t = i * 2.4, r = Math.sqrt(1 - y * y), R = Math.max(8, 1.25 * Math.sqrt(list.length));
+      return { k, list, R, C: mul([Math.cos(t) * r, y * .6, Math.sin(t) * r], R + 40), col: rgb(o.colors[k] || '#9fb3cc'), css: o.colors[k] || '#9fb3cc', seed: i * 5.7 + 1 }; });
+    for (let turn = 0; turn < 500; turn++) {        // pulled towards You, pushed apart: close together, never touching
+      const pull = .03 * (1 - turn / 500); for (const p of planets) p.C = [p.C[0] * (1 - pull * (wide ? 1 : 1.7)), p.C[1] * (1 - pull * (wide ? 4 : .7)), p.C[2] * (1 - pull * 1.3)];
+      for (let i = 0; i < planets.length; i++) { const a = planets[i], ra = len(a.C), min = a.R + (wide ? 38 : 26); if (ra < min) a.C = mul(unit(a.C), min);
+        for (let j = i + 1; j < planets.length; j++) { const b = planets[j], v = sub(b.C, a.C), l = len(v), gap = a.R + b.R + (wide ? 20 : 14) - l; if (gap > 0) { const n = mul(unit(v), gap / 2); a.C = sub(a.C, n); b.C = add(b.C, n); } } } }
+    byId = new Map(); pts = []; const me = nodes.find((n) => n.kind === 'me');
+    for (const p of planets) { p.from = pts.length; p.list.forEach((n, i) => { const y = 1 - 2 * (i + .5) / p.list.length, r = Math.sqrt(1 - y * y), t = i * 2.39996323, N = [Math.cos(t) * r, y, Math.sin(t) * r];
+      const q = { id: n.id, n, N, p, at: add(p.C, N, p.R * 1.012), s: .62 + Math.min(8, Math.max(0, (n.degree || 1) - 1)) * .14 }; pts.push(q); byId.set(n.id, q); }); p.count = pts.length - p.from; }
+    if (me) byId.set(me.id, { id: me.id, n: me, N: [0, 0, 0], at: [0, 0, 0], s: 7, me: true });
+    order = [...pts].sort((a, b) => b.s - a.s);
+    links = ls.map((l) => ({ a: byId.get(l.a), b: byId.get(l.b), label: l.label || '' })).filter((l) => l.a && l.b && l.a !== l.b);
+    if (sel) sel = byId.get(sel.id) || null; if (home) home = planets.find((p) => p.k === home.k) || null; hover = null;
+    fit(); if (first) { goal.d = fitD; cam.d = calm ? fitD : fitD * 1.9; } else if (home) cam.T = home.C; upload(); ask();
+  }
+  function fit() { const w = cv.clientWidth || 1, h = cv.clientHeight || 1, f = 1 / Math.tan(FOV / 2); let x = 20, y = 20;
+    for (const p of planets) { x = Math.max(x, Math.hypot(p.C[0], p.C[2]) + p.R); y = Math.max(y, Math.abs(p.C[1]) + p.R + 6); } fitD = Math.max((y * .9 + x * .4) * f * 1.1, x * f / (w / h)) * (wide ? 1 : 1.05) + x * .3; }
+  const curve = (l, t) => { const a = l.a.at, b = l.b.at, far = len(sub(b, a)), c = add(add(mul(add(a, b), .5), l.a.N, far * .32), l.b.N, far * .32), i = 1 - t; return add(add(mul(a, i * i), c, 2 * i * t), b, t * t); };
+  function upload() {
+    if (!P) return; const v = []; for (const q of pts) { const st = q === sel || q === hover ? 2 : (hits && !hits.has(q.id)) || (sel && !sel.me && !sel.near.has(q.id)) ? 0 : 1, c = q.p.col; v.push(...q.at, ...q.N, ...c, q === sel ? q.s * 1.5 : q.s, st); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.ball); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.DYNAMIC_DRAW);
+    const rows = [], arc = (l, same) => { const c = l.a.p.col, e = l.b.p.col; let was = null; for (let i = 0; i <= 14; i++) { const t = i / 14, x = curve(l, t), n = same ? unit(sub(x, l.a.p.C)) : [0, 0, 0], r = [...x, ...n, mix(c[0], e[0], t), mix(c[1], e[1], t), mix(c[2], e[2], t), same ? .34 : .2]; if (was) rows.push(...was, ...r); was = r; } };
+    const real = links.filter((l) => !l.a.me && !l.b.me); real.filter((l) => l.a.p !== l.b.p).forEach((l) => arc(l, false));
+    for (const p of planets) for (const [t, k] of [[0, .5], [1, .12]]) rows.push(...mul(p.C, t), 0, 0, 0, ...p.col, k);      // a beam from You to each planet
+    nCross = rows.length / 10; for (const p of planets) { p.lf = rows.length / 10; real.filter((l) => l.a.p === p && l.b.p === p).forEach((l) => arc(l, true)); p.lc = rows.length / 10 - p.lf; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.line); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.STATIC_DRAW); dirty = false;
+  }
+
+  // ---- the camera
+  function look() {
+    const w = cv.clientWidth, h = cv.clientHeight, cp = Math.cos(cam.pitch), D = [Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp], R = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], f = 1 / Math.tan(FOV / 2);
+    V = { w, h, D, R, U: cross(D, R), E: add(cam.T, D, cam.d), F: [f * h / w, f], O: [cam.ox, cam.oy], px: f * h / 2 };
+  }
+  const show = (p) => { const v = sub(p, V.E), z = -dot(v, V.D); if (z < .5) return null; return { x: (dot(v, V.R) * V.F[0] / z + V.O[0] + 1) * V.w / 2, y: (1 - dot(v, V.U) * V.F[1] / z - V.O[1]) * V.h / 2, z }; };
+  const front = (q) => dot(q.N, unit(sub(V.E, q.at)));
+  function planetAt(x, y) { const d = unit(add(add(mul(V.D, -1), V.R, (x / V.w * 2 - 1 - V.O[0]) / V.F[0]), V.U, (1 - y / V.h * 2 - V.O[1]) / V.F[1])); let best = null, bt = 1e9;
+    for (const p of [...planets, { me: true, C: [0, 0, 0], R: 7 }]) { const k = sub(V.E, p.C), b = dot(k, d), h = p.R * p.R * (p.me ? 1.6 : 1.04) - dot(k, k) + b * b, t = -b - Math.sqrt(Math.max(0, h)); if (h > 0 && t > 0 && t < bt) { bt = t; best = p; } } return best; }
+  function pointAt(x, y, reach) { const g = planetAt(x, y); if (!g || g.me) return null; let best = null, bd = 1e9;
+    for (let i = g.from; i < g.from + g.count; i++) { const q = pts[i]; if (front(q) < .05) continue; const s = show(q.at); if (!s) continue; const r = q.s * V.px / s.z; if (r < 2.6) continue; const d = Math.hypot(s.x - x, s.y - y) - r; if (d < reach && d < bd) { bd = d; best = q; } } return best; }
+  const nearest = () => (home ? home.R + 7 : 34);
+  function go(p, yaw, pitch, d) {                   // fly there: up a little, over, and down
+    const C = p ? p.C : [0, 0, 0], turn = ((yaw - cam.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI, far = len(sub(C, cam.T)); home = p; touched = performance.now();
+    goal.yaw = cam.yaw + turn; goal.pitch = pitch; goal.d = d; tween = { t: performance.now(), ms: calm ? 1 : clamp(550 + far * 5, 550, 1300), T0: cam.T, T1: C, y0: cam.yaw, p0: cam.pitch, d0: cam.d, up: Math.min(far * .8, 160) }; ask();
+  }
+  function select(id) { const q = id == null ? null : byId.get(id) || null; if (q === sel) return; sel = q; hover = null;
+    if (q && !q.me) { q.near = new Set([q.id]); links.forEach((l) => { if (l.a === q) q.near.add(l.b.id); if (l.b === q) q.near.add(l.a.id); });
+      go(q.p, Math.atan2(q.N[0], q.N[2]), clamp(Math.asin(q.N[1]), -1.35, 1.35), Math.min(home === q.p ? cam.d : 1e9, q.p.R + Math.max(36, q.p.R * 1.25) * (wide ? 1 : 1.3))); }
+    dirty = true; ask(); }
+  function zoom(f, x, y) { tween = null; touched = performance.now(); const p = x == null ? null : planetAt(x, y);
+    if (f < 1 && p && !p.me && home !== p && goal.d < fitD * .8) return go(p, cam.yaw, cam.pitch, p.R * 3.4);
+    goal.d = clamp(goal.d * f, nearest(), fitD * 1.6); if (f > 1 && home && goal.d > home.R * 6 + 40) return go(null, cam.yaw, clamp(cam.pitch, -.5, .5), Math.max(goal.d, fitD * .75)); ask(); }
+
+  // ---- drawing
+  function use(k, b, parts, stride) { const p = P[k]; gl.useProgram(p.g); for (const n of ['E', 'R', 'U', 'D']) if (p.u[n]) gl.uniform3fv(p.u[n], V[n]); gl.uniform2fv(p.u.F, V.F); gl.uniform2fv(p.u.O, V.O);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b); for (let i = 0; i < 4; i++) gl.disableVertexAttribArray(i); let at = 0; for (const [n, c] of parts) { if (p.a[n] >= 0) { gl.enableVertexAttribArray(p.a[n]); gl.vertexAttribPointer(p.a[n], c, gl.FLOAT, false, stride * 4, at * 4); } at += c; } return p.u; }
+  const BALL = [['p', 3], ['n', 3], ['c', 3], ['s', 2]], LINE = [['p', 3], ['n', 3], ['c', 3], ['a', 1]];
+  function draw(now) {
+    raf = 0; if (!on || !P) return; const dt = Math.min(50, now - last || 16); last = now; let more = false;
+    if (dirty) upload();
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1); if (!w || !h) return;
+    for (const c of [cv, ov]) if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    if (tween) { const t = Math.min(1, (now - tween.t) / tween.ms), e = t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; cam.T = tween.T0.map((v, i) => mix(v, tween.T1[i], e)); cam.yaw = mix(tween.y0, goal.yaw, e); cam.pitch = mix(tween.p0, goal.pitch, e);
+      cam.d = Math.exp(mix(Math.log(tween.d0), Math.log(goal.d), e)) + Math.sin(Math.PI * e) * tween.up; if (t >= 1) tween = null; more = true; }
+    else { const idle = now - touched; if (!calm && !home && !sel && !hits && idle > 1500 && idle < 60000) { goal.yaw += dt * .00007; more = true; }
+      const k = calm ? 1 : 1 - Math.exp(-dt / 90); for (const n of ['yaw', 'pitch', 'd']) { const v = goal[n] - cam[n]; if (Math.abs(v) > (n === 'd' ? .02 : .0002)) { cam[n] += v * k; more = true; } else cam[n] = goal[n]; } }
+    const ins = o.inset ? o.inset() : {}, ox = -(ins.right || 0) / w, oy = (ins.bottom || 0) / h; for (const [n, v] of [['ox', ox], ['oy', oy]]) if (Math.abs(cam[n] - v) > .002) { cam[n] += (v - cam[n]) * (calm ? 1 : 1 - Math.exp(-dt / 120)); more = true; }
+    look(); const light = o.light && o.light(), bg = light ? [.87, .92, .98] : [.016, .027, .055], lit = light ? 0 : 1;
+    gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(...bg, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!light) { const u = use('line', buf.star, LINE, 10); gl.uniform1f(u.dot_, 1.6 * dpr); gl.drawArrays(gl.POINTS, 0, 700); }
+    if (!sel && !hits) { use('line', buf.line, LINE, 10); gl.drawArrays(gl.LINES, 0, nCross); }
+    const L = unit(add(add(mul(V.D, .75), V.R, -.55), V.U, .65)), all = [...planets, { me: true, C: [0, 0, 0], R: 6, col: light ? [.1, .5, .85] : [.45, .8, 1], seed: 0 }].map((p) => ({ p, z: len(sub(p.C, V.E)) })).sort((a, b) => b.z - a.z);
+    for (const { p, z } of all) {
+      const ball = (side) => { const u = use('ball', buf.ball, BALL, 11); gl.uniform1f(u.H, V.px * dpr); gl.uniform1f(u.side, side); gl.uniform1f(u.least, 1.7 * dpr); gl.uniform1f(u.lit, lit); gl.uniform3fv(u.bg, bg); gl.drawArrays(gl.POINTS, p.from, p.count); };
+      if (dot(sub(p.C, V.E), V.D) > p.R) continue; if (!p.me) ball(-1);
+      const u = use('globe', buf.quad, [['a', 2]], 2), k = unit(sub(V.E, p.C)), X = unit(cross(Math.abs(k[1]) > .98 ? [1, 0, 0] : [0, 1, 0], k));
+      gl.uniform3fv(u.C, p.C); gl.uniform3fv(u.X, X); gl.uniform3fv(u.Y, cross(k, X)); gl.uniform1f(u.Q, p.R * (p.me ? 2.1 : 1.42) * Math.min(4, z / Math.sqrt(Math.max(.01, z * z - p.R * p.R)))); gl.uniform1f(u.rad, p.R); gl.uniform3fv(u.L, L); gl.uniform3fv(u.col, p.col); gl.uniform3fv(u.bg, bg); gl.uniform1f(u.seed, p.seed); gl.uniform1f(u.sun, p.me ? 1 : 0); gl.uniform1f(u.lit, lit);
+      gl.uniform1f(u.faint, (home && p !== home) || (over && p !== over && !home) ? .55 : 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (!p.me) { ball(1); if (p.lc && !sel && !hits) { use('line', buf.line, LINE, 10); gl.drawArrays(gl.LINES, p.lf, p.lc); } }
+    }
+    names(dpr, light, now); if (sel && !calm && now - touched < 30000) more = true;
+    if (more) ask();
+  }
+  function names(dpr, light, now) {
+    const c = ctx, ink = light ? '#0c1a2b' : '#eaf3ff', halo = light ? 'rgba(236,243,252,.92)' : 'rgba(4,8,16,.85)', face = '"Segoe UI",Roboto,system-ui,sans-serif'; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, V.w, V.h); c.lineJoin = 'round'; c.textBaseline = 'middle'; c.textAlign = 'center';
+    if (sel && !sel.me) {                          // the memories that belong to the chosen one
+      const mine = links.filter((l) => (l.a === sel || l.b === sel) && !l.a.me && !l.b.me).slice(0, 80);
+      for (const l of mine) { const other = l.a === sel ? l.b : l.a, line = l.a === sel ? l : { a: l.b, b: l.a }; c.beginPath(); let pen = false; for (let i = 0; i <= 24; i++) { const s = show(curve(line, i / 24)); if (!s) { pen = false; continue; } pen ? c.lineTo(s.x, s.y) : c.moveTo(s.x, s.y); pen = true; }
+        c.strokeStyle = other.p.css; c.globalAlpha = .85; c.lineWidth = 1.8; c.stroke(); if (!calm) { const s = show(curve(line, (now / 1900 + other.id * .37) % 1)); if (s) { c.fillStyle = ink; c.beginPath(); c.arc(s.x, s.y, 2.6, 0, 7); c.fill(); } } c.globalAlpha = 1; } }
+    const used = [], put = (t, x, y, size, col, weight = 500, must) => { c.font = `${weight} ${size}px ${face}`; const w = c.measureText(t).width, b = [x - w / 2 - 4, y - size * .7, x + w / 2 + 4, y + size * .7]; if (must) { const dx = Math.max(6 - b[0], Math.min(0, V.w - 6 - b[2])); b[0] += dx; b[2] += dx; x += dx; }
+      if (b[2] < 0 || b[0] > V.w || b[3] < 0 || b[1] > V.h || used.some((u) => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1])) return false; used.push(b); c.lineWidth = 3.5; c.strokeStyle = halo; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y); return true; };
+    const short = (t) => (t.length > 30 ? t.slice(0, 29) + '…' : t);
+    for (const q of [sel, hover]) if (q && !q.me && front(q) > 0) { const s = show(q.at); if (!s) continue; const r = q.s * (q === sel ? 1.5 : 1) * V.px / s.z; c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.arc(s.x, s.y, r + 4, 0, 7); c.stroke(); put(q.n.title.slice(0, 60), s.x, s.y - r - 15, 14, ink, 600, true); }
+    const zone = planets.map((p) => ({ p, s: show(p.C) })).filter((x) => x.s).sort((a, b) => a.s.z - b.s.z);
+    const behind = (x, y, z, own) => zone.some((q) => q.p !== own && q.s.z < z && Math.hypot(q.s.x - x, q.s.y - y) < q.p.R * V.px / q.s.z);
+    for (const { p, s } of zone) { const r = p.R * V.px / s.z, y = s.y - r * 1.03 - 13; if (r > V.h * .75 || (home && home !== p) || (sel && home === p) || (home !== p && behind(s.x, y, s.z, p))) continue; put(`${o.names[p.k] || p.k}  ${p.count}`, s.x, home === p ? Math.max(y, 90) : y, over === p ? 16 : 14.5, light ? ink : p.css, 600, true); }
+    if (!home) { const s = show([0, 0, 0]); const y = s ? s.y + 6 * V.px / s.z + 13 : 0; if (s && !behind(s.x, s.y, s.z) && !behind(s.x, y, s.z)) put('You', s.x, y, 13, ink, 600); }
+    let n = 0; for (const q of order) { if (n > 60) break; if (q === sel || q === hover) continue; if (home && q.p !== home && !(sel && !sel.me && sel.near.has(q.id))) continue; const listed = sel && !sel.me ? sel.near.has(q.id) : !!hits && hits.has(q.id); if (!listed && (hits || sel || !home)) continue; if (front(q) < .25) continue; const s = show(q.at); if (!s) continue;
+      const r = q.s * V.px / s.z; if (r < (listed ? 2 : q.s > .9 ? 4 : 6.5)) continue; if (put(short(q.n.title), s.x, s.y + r + 10, 12, ink)) n++; }
+  }
+  function ask() { if (!raf && on) raf = requestAnimationFrame(draw); }
+
+  // ---- fingers and mouse
+  const down = new Map(); let tap = null, was = null;
+  const xy = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', (e) => { if (e.button > 0) return; try { cv.setPointerCapture(e.pointerId); } catch {} if (tween) { goal.yaw = cam.yaw; goal.pitch = cam.pitch; goal.d = cam.d; cam.T = tween.T1; tween = null; } down.set(e.pointerId, xy(e)); tap = down.size === 1 ? { ...xy(e), t: Date.now(), moved: 0 } : null; touched = performance.now(); });
+  cv.addEventListener('pointermove', (e) => { const p = xy(e), old = down.get(e.pointerId);
+    if (!old) { if (e.pointerType !== 'mouse' || !V.E) return; const q = pointAt(p.x, p.y, 6), g = planetAt(p.x, p.y), pl = g && !g.me ? g : null; cv.style.cursor = q || (g && g !== home) ? 'pointer' : 'grab'; if (q !== hover || pl !== over) { hover = q; over = pl; dirty = true; ask(); } return; }
+    touched = performance.now(); let dx = p.x - old.x, dy = p.y - old.y;
+    if (down.size === 2) { const [a, b] = [...down.values()], o1 = a === old ? b : a, d0 = Math.hypot(old.x - o1.x, old.y - o1.y), d1 = Math.hypot(p.x - o1.x, p.y - o1.y); if (d0 > 4 && d1 > 4) zoom(d0 / d1, (p.x + o1.x) / 2, (p.y + o1.y) / 2); dx /= 2; dy /= 2; }
+    if (tap) tap.moved += Math.abs(dx) + Math.abs(dy); if (!tween) { const k = Math.min(.0062, home ? (cam.d - home.R) / (home.R * V.px) * 1.1 : 1); goal.yaw -= dx * k; goal.pitch = clamp(goal.pitch + dy * k, -1.4, 1.4); } down.set(e.pointerId, p); ask(); });
+  const up = (e) => { if (!down.delete(e.pointerId)) return; const t = tap; tap = null; if (e.type !== 'pointerup' || !t || down.size || t.moved > 9 || Date.now() - t.t > 600) return;
+    const twice = was && Date.now() - was.t < 330 && Math.hypot(was.x - t.x, was.y - t.y) < 26; was = { x: t.x, y: t.y, t: Date.now() }; const q = pointAt(t.x, t.y, e.pointerType === 'mouse' ? 6 : 16), g = planetAt(t.x, t.y);
+    if (q) return o.pick(q.id); if (sel) o.pick(null); if (g && g.me) return home ? null : o.pick('me'); if (g && g !== home) return planet(g.k); if (g && twice) return zoom(.5); if (!g && twice) return whole(); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); if (tween) return; const p = xy(e); zoom(Math.exp(clamp(e.deltaY, -240, 240) / 700), p.x, p.y); }, { passive: false });
+  new ResizeObserver(() => { if (!sig || !cv.clientWidth) return; if ((cv.clientWidth >= cv.clientHeight) !== wide) { data(...raw); if (!home) goal.d = fitD; return; } const far = goal.d / fitD; fit(); if (!home) goal.d = clamp(far, .2, 1.6) * fitD; ask(); }).observe(cv);
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', ask);
+  function planet(k) { const p = planets.find((x) => x.k === k); if (p) go(p, cam.yaw, clamp(cam.pitch, -.4, .4), p.R * (cv.clientWidth < cv.clientHeight ? 4.7 : 3.1) + 4); }
+  function whole() { go(null, cam.yaw, .42, fitD); }
+  return { data, select, planet, whole, hits(s) { if (s === hits || (s && hits && s.size === hits.size && [...s].every((x) => hits.has(x)))) return; hits = s; dirty = true; touched = performance.now(); ask(); },
+    run(v) { on = v; if (v) { last = 0; ask(); } else { cancelAnimationFrame(raf); raf = 0; } }, state: () => ({ home: home && home.k, d: cam.d, fitD, sel: sel && sel.id, moving: !!raf, at: (id) => show(byId.get(id).at), planets: planets.map((p) => ({ k: p.k, R: p.R, ...show(p.C) })) }) };
+}
+/*END MAP3D*/
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 3200); }
 async function api(path, opts) {
@@ -132,6 +343,7 @@ async function load(keepSel) {
   });
   links = g.links.filter((l) => byId.has(l.a) && byId.has(l.b)).map((l) => ({ ...l, s: byId.get(l.a), t: byId.get(l.b) }));
   heat = 1;
+  if (m3) m3.data(nodes, links);
   paintKinds(); fillTitles();
   $('sub').textContent = `${nodes.length - 1} memories · what Jarvis knows about you`;
   $('empty').style.display = nodes.length <= 1 ? 'flex' : 'none';
@@ -139,12 +351,12 @@ async function load(keepSel) {
 }
 function paintKinds() {
   const counts = {}; nodes.forEach((n) => counts[n.kind] = (counts[n.kind] || 0) + 1);
-  const box = $('kinds'); box.innerHTML = '<div class="h">Show</div>';
+  const box = $('kinds'), in3d = mode === '3d'; box.innerHTML = `<div class="h">${in3d ? 'Go to' : 'Show'}</div>`;
   for (const [k, name] of Object.entries(KINDS)) {
     if (k === 'me' || !counts[k]) continue;
-    const el = document.createElement('div'); el.className = 'kind' + (hidden.has(k) ? ' off' : '');
+    const el = document.createElement('div'); el.className = 'kind' + (!in3d && hidden.has(k) ? ' off' : '');
     el.innerHTML = `<i style="background:${COLORS[k]}"></i>${name}<b>${counts[k]}</b>`;
-    el.onclick = () => { hidden.has(k) ? hidden.delete(k) : hidden.add(k); paintKinds(); };
+    el.onclick = () => { if (in3d) { closePanel(); return m3.planet(k); } hidden.has(k) ? hidden.delete(k) : hidden.add(k); paintKinds(); };
     box.append(el);
   }
   if (box.children.length === 1) box.style.display = 'none'; else box.style.display = '';
@@ -228,7 +440,23 @@ function draw(t) {
   }
   ctx.restore();
 }
-function frame(t) { for (let i = 0; i < 2; i++) stepPhysics(); draw(t); requestAnimationFrame(frame); }
+function frame(t) { looping = mode === 'flat'; if (!looping) return; for (let i = 0; i < 2; i++) stepPhysics(); draw(t); requestAnimationFrame(frame); }
+
+// ---------------- 3D or flat
+let looping = false, mode = 'flat';
+const m3 = Memory3D($('globe'), $('names'), { colors: COLORS, get names() { return KINDS; },
+  inset: () => ({ right: $('panel').classList.contains('open') && innerWidth > 760 ? 354 : 0 }),
+  pick(id) { $('found').hidden = true; const n = id === 'me' ? nodes.find((x) => x.kind === 'me') : byId.get(id); n ? openPanel(n) : closePanel(); } });
+function setMode(m) {
+  mode = m3 && m !== 'flat' ? '3d' : 'flat'; const in3d = mode === '3d';
+  $('globe').hidden = $('names').hidden = !in3d; $('map').hidden = in3d; $('wholeBtn').hidden = !in3d; $('switch').hidden = !m3;
+  $('to3d').setAttribute('aria-pressed', in3d); $('toFlat').setAttribute('aria-pressed', !in3d);
+  $('helpText').textContent = in3d ? 'Drag to turn · scroll to zoom · click a planet, then a memory' : 'Click a memory to see it · drag to move · scroll to zoom';
+  if (m3) m3.run(in3d); if (!in3d && !looping) { looping = true; requestAnimationFrame(frame); } if (nodes.length) paintKinds();
+}
+$('to3d').onclick = () => { localStorage.setItem('memory-map-view', '3d'); setMode('3d'); };
+$('toFlat').onclick = () => { localStorage.setItem('memory-map-view', 'flat'); setMode('flat'); };
+$('wholeBtn').onclick = () => { closePanel(); m3.whole(); };
 
 // ---------------- mouse: pick, drag, pan, zoom
 function toWorld(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - r.width / 2 - view.x) / view.k, y: (e.clientY - r.top - r.height / 2 - view.y) / view.k }; }
@@ -257,7 +485,7 @@ cv.addEventListener('wheel', (e) => { e.preventDefault();
 // ---------------- side panel
 function neighbours(n) { return links.filter((l) => l.s === n || l.t === n).map((l) => ({ o: l.s === n ? l.t : l.s, l })); }
 function openPanel(n) {
-  selected = n; const p = $('panel'); p.classList.add('open');
+  selected = n; if (m3) m3.select(n.id); const p = $('panel'); p.classList.add('open'); p.scrollTop = 0;
   const src = { seed: 'Jarvis found it on your PC', 'seed:notes': 'from your D:\\NOTES folders', 'seed:deadlines': 'from your email & calendar (deadline radar)',
     'seed:plans': 'from your study plans', 'seed:pc': 'found on your PC', chat: 'you told Jarvis', learned: 'Jarvis learned it from your chats',
     phone: 'from the phone app', you: 'you added it here', test: 'test', 'from:jarvis': 'gathered from your Jarvis chats',
@@ -300,7 +528,7 @@ function openPanel(n) {
     if (!confirm(`Forget “${n.title}”? Jarvis won't add it back by himself.`)) return;
     try { await api('/v1/memory-map/node/' + n.id, { method: 'DELETE' }); toast('Forgotten.'); selected = null; closePanel(); await load(); } catch (e) { toast(e.message); } };
 }
-function closePanel() { selected = null; $('panel').classList.remove('open'); }
+function closePanel() { selected = null; if (m3) m3.select(null); $('panel').classList.remove('open'); }
 
 // ---------------- add / search / learn
 function openModal() {
@@ -323,7 +551,16 @@ $('search').oninput = () => {
   query = $('search').value.trim().toLowerCase();
   const hit = query && nodes.find((n) => n.kind !== 'me' && visible(n) && n.title.toLowerCase().includes(query));
   if (hit) { view.x = -hit.x * view.k; view.y = -hit.y * view.k; }
+  const list = query ? nodes.filter((n) => n.kind !== 'me' && matches(n)) : [], box = $('found');
+  if (m3) m3.hits(query ? new Set(list.map((n) => n.id)) : null);
+  const inTitle = (n) => n.title.toLowerCase().includes(query); list.sort((a, b) => inTitle(b) - inTitle(a) || b.degree - a.degree);
+  box.hidden = !query; box.innerHTML = list.slice(0, 12).map((n) => `<button data-id="${n.id}"><i style="background:${COLORS[n.kind]}"></i><span>${esc(n.title)}</span><small>${esc(KINDS[n.kind] || n.kind)}</small></button>`).join('')
+    + `<p>${list.length ? list.length + ' found' : 'Nothing matches.'}</p>`;
+  box.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { box.hidden = true; const n = byId.get(+b.dataset.id); if (n) { hidden.delete(n.kind); view.x = -n.x * view.k; view.y = -n.y * view.k; openPanel(n); } });
 };
+$('search').onfocus = () => { if (query) $('found').hidden = false; };
+$('search').onkeydown = (e) => { if (e.key === 'Enter') { const b = $('found').querySelector('[data-id]'); if (b) b.click(); } };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.find')) $('found').hidden = true; });
 // 2026-12-08 "take memory from everywhere": chats, documents, Gmail, calendar, other AIs' exports
 async function watchGather() {
   const b = $('learnBtn'); b.disabled = true;
@@ -344,9 +581,10 @@ $('learnBtn').onclick = async () => {
   try { await api('/v1/memory-map/gather', { method: 'POST' }); toast('Gathering from your chats, documents, Gmail and anything in Memory import (WhatsApp, Instagram…)'); watchGather(); }
   catch (e) { toast(e.message); }
 };
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('modal').classList.remove('open'); closePanel(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('modal').classList.remove('open'); $('found').hidden = true; if (selected) closePanel(); else if (mode === '3d') m3.whole(); } });
 
-load().then(() => { requestAnimationFrame(frame); api('/v1/memory-map/gather').then((g) => { if (g.running) watchGather(); }).catch(() => {}); });
+setMode(localStorage.getItem('memory-map-view') || '3d');
+load().then(() => { api('/v1/memory-map/gather').then((g) => { if (g.running) watchGather(); }).catch(() => {}); });
 setInterval(() => { if (!document.hidden && !dragNode && !selected && !$('modal').classList.contains('open')) load(); }, 60000);
 </script>
 </body>
