@@ -81,6 +81,7 @@ def _describe(r: dict) -> str:
 def _run(rule: dict, what: str) -> None:
     def go():
         msg = (f"(Automation #{rule['id']} fired: {what}.) Do this now: {rule['do']}\n"
+               "If it asks you to say, tell or remind something, just answer with those words and nothing else: they are read out. Never type them anywhere, and never mention this rule.\n"
                "Then reply with one or two short sentences saying what you did - it will be spoken aloud.")
         body = {"model": "", "messages": [{"role": "user", "content": msg}], "stream": False}
         try:

@@ -114,6 +114,15 @@ class SpareSearch(unittest.TestCase):
         for other in (ToolCall(id="2", name="web_search", arguments="{broken"), ToolCall(id="3", name="calculator", arguments="{}")):
             self.assertIs(OrchestratorAgent._own_words(other, "who won the last one"), other)
 
+    def test_the_screen_is_never_used_unasked(self):
+        from openjarvis.agents.orchestrator import OrchestratorAgent
+        from openjarvis.core.types import ToolCall
+        screen, other = (ToolCall(id="1", name=n, arguments='{"task": "x"}') for n in ("take_over_screen", "open_app"))
+        for alone in ("(Automation #1 fired: notepad was opened.) Do this now: say hello", "[Big job 'x', step 1 of 3. Do NOT call big_task.]"):
+            self.assertFalse(OrchestratorAgent._not_alone(screen, alone).success)
+            self.assertIsNone(OrchestratorAgent._not_alone(other, alone))
+        self.assertIsNone(OrchestratorAgent._not_alone(screen, "take over my screen and say hello in Notepad"))
+
     def test_a_blocked_file_does_not_end_the_search(self):
         from unittest import mock
         tool = WebSearchTool(engine="duckduckgo")

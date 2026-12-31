@@ -104,7 +104,7 @@ class Hands:
 class Work(unittest.TestCase):
     """One step at a time, with made-up answers of the model."""
 
-    def go(self, plans, s, yes=False, check='{"ok": true}'):
+    def go(self, plans, s, yes=False, check='{"ok": true}', there=None):
         tmp = Path(tempfile.mkdtemp())
         world = SimpleNamespace(windows=lambda: [(7, s.title, s.app)], front=lambda: 7, extras=lambda h: (), activate=lambda h: True, covered=lambda h, p: False,
                                 glance=lambda: None, open=lambda w: "Opened", every=lambda: [7])
@@ -112,7 +112,7 @@ class Work(unittest.TestCase):
         op = so.Operator(None, {"task": "add Ravi"}, world, Hands(), voice)
         op.watch = SimpleNamespace(ok=True, took_over=threading.Event(), reason="", armed_at=0, close=lambda: None)
         n = iter(range(1, 999))
-        op.reader = SimpleNamespace(place=lambda t: (t.id, t.id), value=lambda t: None, focused=lambda: None, options=lambda t, p=None: [("Class 8", 8), ("Class 9", 9)],
+        op.reader = SimpleNamespace(place=lambda t: (t.id, t.id), value=lambda t: there, focused=lambda: None, options=lambda t, p=None: [("Class 8", 8), ("Class 9", 9)],
                                     pick=lambda t, o: self.picked.append(o) or True)
         self.picked, asked, answers = [], [], iter([json.dumps(p) for p in plans])
 
@@ -151,6 +151,15 @@ class Work(unittest.TestCase):
         s = screen(thing(1, 50000, "Pay now"), *MANY)
         res, done, asked = self.go([{"do": [{"act": "click", "id": 1}]}], s, True)
         self.assertEqual((res["status"], done, asked), ("handed_over", [], []))
+
+    def test_the_users_own_text_is_never_wiped(self):
+        area, end = thing(1, 50030, "Text editor"), {"do": [{"act": "done", "text": "It is there."}]}
+        area.multi = True
+        for old, extra, want in (("My notes", {}, [("key", "ctrl+end"), ("type", "\nHello")]), ("My notes\r", {}, [("key", "ctrl+end"), ("type", "Hello")]),
+                                 ("My notes", {"replace": True}, [("key", "ctrl+a"), ("type", "Hello")]), ("My notes " * 60, {"replace": True}, [("key", "ctrl+end"), ("type", "\nHello")]),
+                                 ("", {}, [("type", "Hello")])):
+            _, done, _ = self.go([{"do": [{"act": "type", "id": 1, "text": "Hello", **extra}]}, end], screen(area, *MANY), there=old)
+            self.assertEqual(done[1:], want, (old[:10], extra))
 
     def test_no_password(self):
         s = screen(thing(1, 50004, "Password", secret=True), *MANY)

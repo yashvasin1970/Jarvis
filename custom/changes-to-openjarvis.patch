@@ -4350,7 +4350,7 @@ index 8a8d737..882c90d 100644
  
              # Execute each native tool call
 diff --git a/src/openjarvis/agents/orchestrator.py b/src/openjarvis/agents/orchestrator.py
-index ae5ab9a..fa29bc2 100644
+index ae5ab9a..3c8b3bd 100644
 --- a/src/openjarvis/agents/orchestrator.py
 +++ b/src/openjarvis/agents/orchestrator.py
 @@ -96,6 +96,12 @@ class OrchestratorAgent(ToolUsingAgent):
@@ -4366,7 +4366,7 @@ index ae5ab9a..fa29bc2 100644
          if self._mode == "structured":
              return self._run_structured(input, context, **kwargs)
          return self._run_function_calling(input, context, **kwargs)
-@@ -115,6 +121,22 @@ class OrchestratorAgent(ToolUsingAgent):
+@@ -115,6 +121,32 @@ class OrchestratorAgent(ToolUsingAgent):
              success=False,
          )
  
@@ -4386,19 +4386,29 @@ index ae5ab9a..fa29bc2 100644
 +            return tc                                      # the executor explains what is wrong with the arguments
 +        return tc if words == args["query"] else ToolCall(id=tc.id, name=tc.name, arguments=json.dumps({**args, "query": words}))
 +
++    @staticmethod
++    def _not_alone(tc: ToolCall, question: str) -> Optional[ToolResult]:
++        """The user's own screen, mouse and keyboard are only used when the user asks for it there and then: never by an
++        automation or a step of a big job that runs by itself (2026-12-31: "say hello" typed into an open window)."""
++        if tc.name != "take_over_screen" or not re.match(r"\s*(\(Automation #|\[Big job )", str(question or "")):
++            return None
++        return ToolResult(tool_name=tc.name, success=False, content=(
++            "Not allowed here: nobody asked for this just now, so the user's screen, mouse and keyboard stay untouched. Do it with your other tools "
++            "(your own browser or terminal, opening apps), or just say it. If it can only be done on the screen, tell the user to ask you for it."))
++
      def _check_tool_allowed(self, tc: ToolCall) -> Optional[ToolResult]:
          """Call before_tool_call hook if set.
  
-@@ -204,7 +226,7 @@ class OrchestratorAgent(ToolUsingAgent):
+@@ -204,7 +236,7 @@ class OrchestratorAgent(ToolUsingAgent):
                  if denial is not None:
                      tool_result = denial
                  else:
 -                    tool_result = self._executor.execute(tool_call)
-+                    tool_result = self._executor.execute(self._own_words(tool_call, input))
++                    tool_result = self._not_alone(tool_call, input) or self._executor.execute(self._own_words(tool_call, input))
                  all_tool_results.append(tool_result)
  
                  if tool_result.success:
-@@ -390,6 +412,15 @@ class OrchestratorAgent(ToolUsingAgent):
+@@ -390,6 +422,15 @@ class OrchestratorAgent(ToolUsingAgent):
              if not raw_tool_calls:
                  content = self._check_continuation(result, messages)
                  content = self._strip_think_tags(content)
@@ -4414,21 +4424,21 @@ index ae5ab9a..fa29bc2 100644
                  self._emit_turn_end(turns=turns, content_length=len(content))
                  return AgentResult(
                      content=content,
-@@ -447,7 +478,7 @@ class OrchestratorAgent(ToolUsingAgent):
+@@ -447,7 +488,7 @@ class OrchestratorAgent(ToolUsingAgent):
                                  content=f"Loop guard: {verdict.reason}",
                                  success=False,
                              )
 -                    return tc, self._executor.execute(tc)
-+                    return tc, self._executor.execute(self._own_words(tc, input))
++                    return tc, self._not_alone(tc, input) or self._executor.execute(self._own_words(tc, input))
  
                  if approved_calls:
                      with concurrent.futures.ThreadPoolExecutor(
-@@ -512,7 +543,7 @@ class OrchestratorAgent(ToolUsingAgent):
+@@ -512,7 +553,7 @@ class OrchestratorAgent(ToolUsingAgent):
                              )
                              continue
  
 -                    tool_result = self._executor.execute(tc)
-+                    tool_result = self._executor.execute(self._own_words(tc, input))
++                    tool_result = self._not_alone(tc, input) or self._executor.execute(self._own_words(tc, input))
                      all_tool_results.append(tool_result)
  
                      # Append tool response message

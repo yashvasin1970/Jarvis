@@ -2,6 +2,14 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.31.1] - 2026-12-31
+
+### Fixed
+- Your screen, mouse and keyboard are only used when you ask for it there and then. An automation such as "when Notepad opens, say
+  hello" could type the words into the open window; automations and the steps of a big job can no longer use the screen at all, and
+  "say" is spoken.
+- Text that is already on a page stays: Jarvis writes below it. Before, he could replace a short note.
+
 ## [2026.12.31] - 2026-12-31
 
 ### Added

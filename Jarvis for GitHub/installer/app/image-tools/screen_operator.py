@@ -1188,7 +1188,7 @@ Reply with one JSON object and nothing else:
 
 Actions:
 {{"act": "click", "id": 12}} - also "double" (opens a file or an icon) and "right" (its menu). When something on the screen isn't in the list: {{"act": "click", "what": "the red pin on the map"}}
-{{"act": "type", "id": 3, "text": "Ravi Kumar"}} - replaces what is in the box; with "add": true it is added at the end instead
+{{"act": "type", "id": 3, "text": "Ravi Kumar"}} - replaces what is in a one-line box; in a writing area it is added below what is there. "replace": true overwrites a writing area: only when the task asks to change or replace that text
 {{"act": "choose", "id": 5, "text": "Class 9"}} - picks an option of a dropdown (never click dropdowns)
 {{"act": "key", "text": "enter"}} - or tab, esc, down, pagedown, ctrl+s, alt+left ...
 {{"act": "scroll", "text": "down"}} - or up; with "id" inside that list
@@ -1717,12 +1717,13 @@ class Operator:
         now = self.reader.focused()
         if now is not None and now.secret:
             return "needs_you", "This is a password box, which I never fill in. Please type it yourself, then tell me to go on."
-        if a.get("add"):
-            self.hands.keys("ctrl+end")
-        elif old and not (t.multi and len(old) > 400):
+        mine = any(w.rsplit("  (", 1)[0].strip() == old.strip() for w in self.typed)      # only what he typed himself a moment ago
+        if old and not a.get("add") and (not t.multi or mine or a.get("replace") is True and len(old) <= 400):
             self.hands.keys("ctrl+a")
-        elif old:                                      # a long text of the user's: never wipe it
+        elif old or a.get("add"):                      # a text of the user's: never wipe it, go on below it
             self.hands.keys("ctrl+end")
+            if t.multi and old.strip() and not a.get("add"):
+                text = ("" if old.endswith(("\n", "\r")) else "\n" if lines else " ") + text
         time.sleep(0.05)
         self.hands.type_text(text, stop=lambda: bool(self.stopped()))
         time.sleep(0.15)
