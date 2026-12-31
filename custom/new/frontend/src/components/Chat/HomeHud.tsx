@@ -3,7 +3,9 @@
 // greeting and the day's summary under it, then the message box (ChatArea's InputArea) and the top
 // actions; the tiles stand round it on wide windows (HomeHudSides). "Classic home" switches back.
 import { useEffect } from 'react';
-import { COMMAND_TILES, joinCommandFeed, useCommandFeed, useHomeStyle } from '../../lib/command';
+import { useNavigate } from 'react-router';
+import { ChevronRight } from 'lucide-react';
+import { COMMAND_TILES, explainCommandItem, joinCommandFeed, useCommandFeed } from '../../lib/command';
 import { useVoiceMode } from '../../lib/voiceMode';
 import { WorkingOrb } from '../WorkingOrb';
 import { CommandTile } from '../Command/CommandTile';
@@ -48,12 +50,38 @@ export function HomeHudSides() {
   );
 }
 
-export function HomeStyleSwitch() {
-  const style = useHomeStyle((s) => s.style);
-  const setStyle = useHomeStyle((s) => s.setStyle);
+/** The simple home (2026-12-31): Jarvis and the greeting, nothing else above the message box. */
+export function HomeSimple({ greeting }: { greeting: string }) {
   return (
-    <button type="button" className="hh-switch" onClick={() => setStyle(style === 'hud' ? 'classic' : 'hud')}>
-      {style === 'hud' ? 'Classic home' : 'Command center home'}
-    </button>
+    <div className="hs-top">
+      <button type="button" className="hs-orb" onClick={() => useVoiceMode.getState().start()} title="Talk to Jarvis" aria-label="Talk to Jarvis">
+        <WorkingOrb size={132} />
+      </button>
+      <h1 className="jarvis-greeting">{greeting}</h1>
+    </div>
+  );
+}
+
+/** One quiet line about today at the bottom of the simple home; the cards themselves are on the Today page. */
+export function TodayLine() {
+  const navigate = useNavigate();
+  const st = useCommandFeed((f) => f.st);
+  useEffect(() => joinCommandFeed(), []);
+  const facts = COMMAND_TILES.filter((t) => ['weather', 'calendar', 'email', 'pc'].includes(t.key) || (t.key === 'reminders' && (st?.sections?.reminders?.count ?? 0) > 0))
+    .map((t) => ({ ...t, text: st?.sections?.[t.key]?.status === 'ok' ? st.sections[t.key].headline : '' })).filter((t) => t.text);
+  const top = st?.top ?? [];
+  if (!facts.length && !top.length) return null;
+  return (
+    <section className="hs-today" aria-label="Today">
+      {top.length > 0 && (
+        <button type="button" className="hs-first" onClick={() => explainCommandItem(top[0], navigate)} title="Click: Jarvis tells you what this is about">
+          <span>First today</span> {top[0].title}
+        </button>
+      )}
+      <button type="button" className="hs-facts" onClick={() => navigate('/command')} title="Open Today">
+        {facts.map(({ key, icon: Icon, text }) => <span key={key}><Icon size={15} /> {text}</span>)}
+        <b>{top.length > 1 ? `${top.length - 1} more to do` : 'Open Today'} <ChevronRight size={15} /></b>
+      </button>
+    </section>
   );
 }

@@ -3,7 +3,7 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 88, in [`new/`](new)
+- **New files:** 90, in [`new/`](new)
 - **Changed upstream files:** 77, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
@@ -40,6 +40,13 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | File | What it does |
 |---|---|
 | [`CommandTile.tsx`](new/frontend/src/components/Command/CommandTile.tsx) | One tile of the Command center |
+
+### `frontend/src/components/Sidebar`
+
+| File | What it does |
+|---|---|
+| [`Rail.test.tsx`](new/frontend/src/components/Sidebar/Rail.test.tsx) |  |
+| [`Rail.tsx`](new/frontend/src/components/Sidebar/Rail.tsx) | the places you can go have their own slim bar on the left edge that is always there |
 
 ### `frontend/src/lib`
 

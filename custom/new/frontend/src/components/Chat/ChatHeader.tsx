@@ -29,7 +29,7 @@ export function ChatHeader() {
     <header className="h-14 shrink-0 flex items-center gap-1 pl-3 pr-14 relative z-20">
       {!sidebarOpen && (
         <>
-          <button type="button" onClick={toggleSidebar} className={iconButton} title="Show the sidebar" aria-label="Show the sidebar">
+          <button type="button" onClick={toggleSidebar} className={iconButton} title="Show your chats" aria-label="Show your chats">
             <PanelLeft size={19} />
           </button>
           <button type="button" onClick={newChat} className={iconButton} title="New chat" aria-label="New chat">

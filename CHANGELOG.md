@@ -2,6 +2,18 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.31.2] - 2026-12-31
+
+### Changed
+- A new layout, with one place for each thing. A slim bar on the left edge is always there: Chat, Today, Memory, Apps, Skills, More
+  and Settings. The chats have their own column, which can be hidden.
+- The home screen has only Jarvis, the message box, one row of suggestions and one line about today. The cards (weather, calendar,
+  email, news, PC) are on Today, which was the command center. More > Home screen brings back the home with all cards or the
+  classic one.
+
+### Fixed
+- The cards beside the message box no longer lie over each other on smaller windows.
+
 ## [2026.12.31.1] - 2026-12-31
 
 ### Fixed

@@ -12,7 +12,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Volume2, Square, Check, X, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { useAppStore } from '../lib/store';
 import { apiFetch } from '../lib/api';
 import {
   COMMAND_TILES as TILES, TIER_NAMES as TIER, checkedAgo as ago, explainCommandItem, fetchCommandState,
@@ -29,15 +28,11 @@ function greeting(): string {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+const RIGHT = ['news', 'pc'];   // the two tall cards; the short ones stand on the left, so both columns end about level
+
 export function CommandCenterPage() {
-  // 2026-11-29 ("when i press command center the sidebar should be hidden and utilise full
-  // screen"): the sidebar folds away while this screen is open and comes back as it was after.
+  // the chats column only shows beside a chat, so this page has the whole window (2026-12-31)
   const navigate = useNavigate();
-  useEffect(() => {
-    const wasOpen = useAppStore.getState().sidebarOpen;
-    useAppStore.getState().setSidebarOpen(false);
-    return () => { if (wasOpen) useAppStore.getState().setSidebarOpen(true); };
-  }, []);
   const [st, setSt] = useState<State | null>(null);
   const [now, setNow] = useState(new Date());
   const [brief, setBrief] = useState<'idle' | 'thinking' | 'speaking'>('idle');
@@ -138,7 +133,7 @@ export function CommandCenterPage() {
           </button>
           <JarvisMark size={30} active={!!st?.running} />
           <div>
-            <div className="cc-title">Command center</div>
+            <h1 className="cc-title">Today</h1>
             <div className="cc-sub">
               {now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} ·{' '}
               {now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
@@ -170,7 +165,7 @@ export function CommandCenterPage() {
           actions under it. Narrow windows stack it: orb, actions, tiles. */}
       <main className="cc-hud">
         <div className="cc-side cc-left">
-          {TILES.slice(0, 4).map((t) => renderTile(t, 'left'))}
+          {TILES.filter((t) => !RIGHT.includes(t.key)).map((t) => renderTile(t, 'left'))}
         </div>
 
         <div className="cc-center">
@@ -244,7 +239,7 @@ export function CommandCenterPage() {
         </div>
 
         <div className="cc-side cc-right">
-          {TILES.slice(4).map((t) => renderTile(t, 'right'))}
+          {TILES.filter((t) => RIGHT.includes(t.key)).map((t) => renderTile(t, 'right'))}
         </div>
       </main>
     </div>

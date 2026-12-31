@@ -67,7 +67,7 @@ index 95ff435..c7bf370 100644
        <button
          onClick={() => setOpen(o => !o)}
 diff --git a/frontend/src/components/Chat/ChatArea.tsx b/frontend/src/components/Chat/ChatArea.tsx
-index ed886b0..c1f6ac4 100644
+index ed886b0..8776485 100644
 --- a/frontend/src/components/Chat/ChatArea.tsx
 +++ b/frontend/src/components/Chat/ChatArea.tsx
 @@ -1,12 +1,21 @@
@@ -78,7 +78,7 @@ index ed886b0..c1f6ac4 100644
  import { InputArea } from './InputArea';
 +import { CommandStrip } from './CommandStrip';
 +import { QuickButtons } from './QuickButtons';
-+import { HomeHudCenter, HomeHudSides, HomeStyleSwitch } from './HomeHud';
++import { HomeHudCenter, HomeHudSides, HomeSimple, TodayLine } from './HomeHud';
 +import { explainVoice, useHomeStyle } from '../../lib/command';
 +import { useVoiceMode } from '../../lib/voiceMode';
  import { StreamingDots } from './StreamingDots';
@@ -234,7 +234,7 @@ index ed886b0..c1f6ac4 100644
              style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none' }}
            >
              Connect
-@@ -170,92 +216,93 @@ export function ChatArea() {
+@@ -170,92 +216,95 @@ export function ChatArea() {
              onClick={() => setBannerDismissed(true)}
              className="p-1 rounded cursor-pointer"
              style={{ color: 'var(--color-text-tertiary)', background: 'transparent', border: 'none' }}
@@ -296,7 +296,9 @@ index ed886b0..c1f6ac4 100644
 +      {isEmpty ? (
 +        // Home: Jarvis's mark, the greeting and the big message box centred under it (the box is
 +        // the InputArea below, in "home" mode, with quick buttons).
-+        homeStyle === 'hud' ? (
++        homeStyle === 'simple' ? (
++          <HomeSimple greeting={getGreeting()} />
++        ) : homeStyle === 'hud' ? (
 +          // 2026-11-29 (trial): the home screen as the command center's HUD - orb in the middle.
 +          <div className="flex-none pt-1">
 +            <HomeHudCenter greeting={getGreeting()} />
@@ -393,11 +395,11 @@ index ed886b0..c1f6ac4 100644
 +      <InputArea home={isEmpty} />
 +      {/* Local change (2026-11-29, "add it to the main interface"): the command center under the
 +          message box on the home screen (the full screen is /command). */}
-+      {isEmpty && (
++      {isEmpty && homeStyle === 'simple' && <div className="hs-bottom"><TodayLine /></div>}
++      {isEmpty && homeStyle !== 'simple' && (
 +        <div className="flex-[1.2] min-h-0 overflow-y-auto px-4 pt-5 pb-4">
 +          <QuickButtons />
 +          <CommandStrip tiles={!(homeStyle === 'hud' && wide)} summary={homeStyle !== 'hud'} />
-+          <div className="text-center mt-3"><HomeStyleSwitch /></div>
 +        </div>
 +      )}
 +      {isEmpty && homeStyle === 'hud' && wide && <HomeHudSides />}
@@ -405,10 +407,10 @@ index ed886b0..c1f6ac4 100644
    );
  }
 diff --git a/frontend/src/components/Chat/InputArea.tsx b/frontend/src/components/Chat/InputArea.tsx
-index 79a0849..888aa63 100644
+index 79a0849..9b01440 100644
 --- a/frontend/src/components/Chat/InputArea.tsx
 +++ b/frontend/src/components/Chat/InputArea.tsx
-@@ -1,5 +1,8 @@
+@@ -1,6 +1,11 @@
  import { useState, useRef, useCallback, useEffect } from 'react';
 -import { Send, Square, Paperclip, Search } from 'lucide-react';
 +import {
@@ -416,9 +418,12 @@ index 79a0849..888aa63 100644
 +  X, FileImage, FileText, File as FileIcon, Loader2, ImagePlus, Activity, Sunrise, CloudSun, Mail,
 +} from 'lucide-react';
  import { toast } from 'sonner';
++import { QuickButtons } from './QuickButtons';
++import { useHomeStyle } from '../../lib/command';
  import { useAppStore, generateId } from '../../lib/store';
  import { streamChat, streamResearch } from '../../lib/sse';
-@@ -11,7 +14,16 @@ import {
+ import { fetchSavings, getBase } from '../../lib/api';
+@@ -11,7 +16,16 @@ import {
    resolveChatEngine,
  } from '../../lib/chat-telemetry';
  import { MicButton } from './MicButton';
@@ -435,7 +440,7 @@ index 79a0849..888aa63 100644
  import type {
    ChatMessage,
    MessageTelemetry,
-@@ -79,8 +91,78 @@ function useResearchCorpusSync(enabled: boolean): {
+@@ -79,8 +93,80 @@ function useResearchCorpusSync(enabled: boolean): {
    return state;
  }
  
@@ -504,6 +509,8 @@ index 79a0849..888aa63 100644
 +}
 +
 +export function InputArea({ home = false }: { home?: boolean } = {}) {
++  const simpleHome = useHomeStyle((s) => s.style) === 'simple';   // 2026-12-31: one row of suggestions
++  const [moreChips, setMoreChips] = useState(false);
    const [input, setInput] = useState('');
 +  const [plusOpen, setPlusOpen] = useState(false);
 +  const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -515,7 +522,7 @@ index 79a0849..888aa63 100644
    const textareaRef = useRef<HTMLTextAreaElement>(null);
    const abortRef = useRef<AbortController | null>(null);
    const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-@@ -111,6 +193,22 @@ export function InputArea() {
+@@ -111,6 +197,22 @@ export function InputArea() {
      stopRecording,
    } = useSpeech();
  
@@ -538,7 +545,7 @@ index 79a0849..888aa63 100644
    // Abort in-flight stream when the user switches models mid-generation.
    // This prevents errors from trying to continue a stream with a stale model.
    const prevModelRef = useRef(selectedModel);
-@@ -127,6 +225,36 @@ export function InputArea() {
+@@ -127,6 +229,36 @@ export function InputArea() {
      prevModelRef.current = selectedModel;
    }, [selectedModel, streamState.isStreaming, resetStream]);
  
@@ -575,7 +582,7 @@ index 79a0849..888aa63 100644
    const micDisabled = !speechEnabled || !speechAvailable || streamState.isStreaming;
    const micReason: 'not-enabled' | 'no-backend' | 'streaming' | undefined =
      !speechEnabled ? 'not-enabled'
-@@ -171,15 +299,36 @@ export function InputArea() {
+@@ -171,15 +303,36 @@ export function InputArea() {
      resetStream();
    }, [resetStream]);
  
@@ -615,7 +622,7 @@ index 79a0849..888aa63 100644
  
      let convId = activeId;
      if (!convId) {
-@@ -191,6 +340,7 @@ export function InputArea() {
+@@ -191,6 +344,7 @@ export function InputArea() {
        role: 'user',
        content,
        timestamp: Date.now(),
@@ -623,7 +630,7 @@ index 79a0849..888aa63 100644
      };
      addMessage(convId, userMsg);
  
-@@ -198,7 +348,7 @@ export function InputArea() {
+@@ -198,7 +352,7 @@ export function InputArea() {
      const currentMessages = useAppStore.getState().messages;
      const apiMessages = currentMessages.map((m) => ({
        role: m.role,
@@ -632,7 +639,7 @@ index 79a0849..888aa63 100644
      }));
  
      const assistantMsg: ChatMessage = {
-@@ -206,7 +356,7 @@ export function InputArea() {
+@@ -206,7 +360,7 @@ export function InputArea() {
        role: 'assistant',
        content: '',
        timestamp: Date.now(),
@@ -641,7 +648,7 @@ index 79a0849..888aa63 100644
      };
      addMessage(convId, assistantMsg);
  
-@@ -235,24 +385,25 @@ export function InputArea() {
+@@ -235,24 +389,25 @@ export function InputArea() {
      setStreamState({
        conversationId: convId,
        isStreaming: true,
@@ -671,7 +678,7 @@ index 79a0849..888aa63 100644
            selectedModel,
            controller.signal,
          )) {
-@@ -376,7 +527,7 @@ export function InputArea() {
+@@ -376,7 +531,7 @@ export function InputArea() {
          }
        } else {
        for await (const sseEvent of streamChat(
@@ -680,7 +687,7 @@ index 79a0849..888aa63 100644
          controller.signal,
        )) {
          const eventName = sseEvent.event;
-@@ -400,7 +551,7 @@ export function InputArea() {
+@@ -400,7 +555,7 @@ export function InputArea() {
              };
              toolCalls.push(tc);
              setStreamState({
@@ -689,7 +696,7 @@ index 79a0849..888aa63 100644
                activeToolCalls: [...toolCalls],
              });
              updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
-@@ -409,6 +560,16 @@ export function InputArea() {
+@@ -409,6 +564,16 @@ export function InputArea() {
                message: `Calling ${data.tool}(${serializeToolCallArguments(data.arguments)})`,
              });
            } catch {}
@@ -706,7 +713,7 @@ index 79a0849..888aa63 100644
          } else if (eventName === 'tool_call_end') {
            try {
              const data = JSON.parse(sseEvent.data);
-@@ -421,7 +582,7 @@ export function InputArea() {
+@@ -421,7 +586,7 @@ export function InputArea() {
                tc.result = data.result;
              }
              setStreamState({
@@ -715,7 +722,7 @@ index 79a0849..888aa63 100644
                activeToolCalls: [...toolCalls],
              });
              updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
-@@ -533,7 +694,7 @@ export function InputArea() {
+@@ -533,7 +698,7 @@ export function InputArea() {
        // `done` event's usage payload — re-fetching here would overwrite
        // it with a potentially stale snapshot if the server's research
        // telemetry hasn't been merged into /v1/savings yet.
@@ -724,7 +731,7 @@ index 79a0849..888aa63 100644
          fetchSavings()
            .then((data) => useAppStore.getState().setSavings(data))
            .catch(() => {});
-@@ -541,6 +702,7 @@ export function InputArea() {
+@@ -541,6 +706,7 @@ export function InputArea() {
      }
    }, [
      input,
@@ -732,7 +739,7 @@ index 79a0849..888aa63 100644
      activeId,
      selectedModel,
      streamState.isStreaming,
-@@ -554,104 +716,476 @@ export function InputArea() {
+@@ -554,104 +720,483 @@ export function InputArea() {
      maxTokens,
    ]);
  
@@ -1266,7 +1273,8 @@ index 79a0849..888aa63 100644
 +
 +      {home ? (
 +        <div className="jv-chips flex flex-wrap justify-center gap-2 mt-5">
-+          {HOME_CHIPS.map((a) => (
++          {simpleHome && <QuickButtons bare />}
++          {HOME_CHIPS.filter((a) => !simpleHome || moreChips || !a.send).map((a) => (
 +            <button
 +              key={a.label}
 +              type="button"
@@ -1279,6 +1287,12 @@ index 79a0849..888aa63 100644
 +              {a.label}
 +            </button>
 +          ))}
++          {simpleHome && (
++            <button type="button" className="jarvis-chip flex items-center h-9 px-3.5 rounded-full cursor-pointer" aria-expanded={moreChips}
++              onClick={() => setMoreChips(!moreChips)}>
++              {moreChips ? 'Fewer' : 'More ideas'}
++            </button>
++          )}
 +        </div>
 +      ) : (
 +        <p className="text-center mt-2 text-[12px]" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -1748,7 +1762,7 @@ index b77e884..5d00870 100644
            {busy && <Loader2 size={16} className="animate-spin" />}
            {busy ? 'Connecting...' : 'Save and connect'}
 diff --git a/frontend/src/components/Layout.tsx b/frontend/src/components/Layout.tsx
-index 073af28..d49da6f 100644
+index 073af28..39ce899 100644
 --- a/frontend/src/components/Layout.tsx
 +++ b/frontend/src/components/Layout.tsx
 @@ -1,10 +1,14 @@
@@ -1823,16 +1837,16 @@ index 073af28..d49da6f 100644
        )}
  
        <div className="flex flex-1 min-h-0 relative z-10">
-+        {/* The chat page has "show sidebar" in its top bar (2026-11-25 redesign); other pages
-+            keep a small button in the corner. */}
++        {/* Phones: the places and chats slide in from this button (the chat page has it in its top bar). On wider
++            windows the bar with the places is always there (2026-12-31). */}
 +        {/* the command center has its own "Chat" button (it uses the whole window) */}
 +        {!sidebarOpen && location.pathname !== '/' && location.pathname !== '/command' && (
 +          <button
 +            type="button"
 +            onClick={() => useAppStore.getState().setSidebarOpen(true)}
-+            className="fixed top-3 left-3 z-30 p-2 rounded-xl cursor-pointer transition-colors text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)]"
-+            title="Show the sidebar"
-+            aria-label="Show the sidebar"
++            className="md:hidden fixed top-3 left-3 z-30 p-2 rounded-xl cursor-pointer transition-colors text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)]"
++            title="Show the menu"
++            aria-label="Show the menu"
 +          >
 +            <PanelLeft size={19} />
 +          </button>
@@ -2132,61 +2146,50 @@ index 515527f..298c8a1 100644
    );
  }
 diff --git a/frontend/src/components/Sidebar/Sidebar.tsx b/frontend/src/components/Sidebar/Sidebar.tsx
-index a4a5b67..c65040c 100644
+index a4a5b67..f815018 100644
 --- a/frontend/src/components/Sidebar/Sidebar.tsx
 +++ b/frontend/src/components/Sidebar/Sidebar.tsx
-@@ -1,235 +1,220 @@
+@@ -1,235 +1,50 @@
  import { useState } from 'react';
- import { useNavigate, useLocation } from 'react-router';
- import {
+-import { useNavigate, useLocation } from 'react-router';
+-import {
 -  MessageSquare,
 -  Plus,
-   BarChart3,
-   Settings,
-   Search,
-   PanelLeftClose,
+-  BarChart3,
+-  Settings,
+-  Search,
+-  PanelLeftClose,
 -  PanelLeft,
 -  Cpu,
-   Rocket,
-   Bot,
-   Sun,
-   Moon,
-   Monitor,
+-  Rocket,
+-  Bot,
+-  Sun,
+-  Moon,
+-  Monitor,
 -  Loader2,
-   ScrollText,
-   Database,
-+  Plus,
-+  ChevronRight,
-+  Radar,
-+  Brain,
-+  Plug,
-+  Sparkles,
- } from 'lucide-react';
+-  ScrollText,
+-  Database,
+-} from 'lucide-react';
++import { useLocation, useNavigate } from 'react-router';
++import { PanelLeftClose, Plus, Search } from 'lucide-react';
  import { ConversationList } from './ConversationList';
-+import { JarvisMark } from '../JarvisMark';
++import { Rail } from './Rail';
  import { useAppStore } from '../../lib/store';
  
-+// Local change (2026-11-25, UI redesign, "refer other similar models"): laid out like the ChatGPT
-+// and Claude sidebars - Jarvis's name at the top, a clear "New chat" button and search, chats
-+// grouped by day, and Settings at the bottom. The technical pages (Dashboard, Data sources,
-+// Agents, Logs, Get started) fold away under "More". The model picker moved to the chat's top bar.
-+const MORE_PAGES = [
-+  { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
-+  { path: '/data-sources', icon: Database, label: 'Data sources' },
-+  { path: '/agents', icon: Bot, label: 'Agents' },
-+  { path: '/logs', icon: ScrollText, label: 'Logs' },
-+  { path: '/get-started', icon: Rocket, label: 'Get started' },
-+];
-+
++// Local change (2026-12-31): the left side in two parts. The bar with the places (Rail.tsx) is always there; this column
++// has only the chats: new chat, search and the list by day. It shows beside a chat and can be hidden. On phones both
++// slide in together from the button at the top left.
  export function Sidebar() {
    const navigate = useNavigate();
-   const location = useLocation();
+-  const location = useLocation();
++  const { pathname } = useLocation();
    const [searchQuery, setSearchQuery] = useState('');
-+  const onMorePage = MORE_PAGES.some((p) => p.path === location.pathname);
-+  const [moreOpen, setMoreOpen] = useState(onMorePage);
++  const open = useAppStore((s) => s.sidebarOpen);
++  const setOpen = useAppStore((s) => s.setSidebarOpen);
++  const startNewChat = useAppStore((s) => s.startNewChat);
  
-   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
-   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
+-  const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+-  const toggleSidebar = useAppStore((s) => s.toggleSidebar);
 -  const createConversation = useAppStore((s) => s.createConversation);
 -  const selectedModel = useAppStore((s) => s.selectedModel);
 -  const serverInfo = useAppStore((s) => s.serverInfo);
@@ -2194,25 +2197,24 @@ index a4a5b67..c65040c 100644
 -  const modelLoading = useAppStore((s) => s.modelLoading);
 -  const deepResearch = useAppStore((s) => s.deepResearch);
 -
-+  const startNewChat = useAppStore((s) => s.startNewChat);
-   const settings = useAppStore((s) => s.settings);
-   const updateSettings = useAppStore((s) => s.updateSettings);
- 
-   const ThemeIcon = settings.theme === 'light' ? Sun : settings.theme === 'dark' ? Moon : Monitor;
-   const nextTheme = settings.theme === 'light' ? 'dark' : settings.theme === 'dark' ? 'system' : 'light';
-+  const themeName = { light: 'Light', dark: 'Dark', system: 'Same as Windows' } as Record<string, string>;
- 
+-  const settings = useAppStore((s) => s.settings);
+-  const updateSettings = useAppStore((s) => s.updateSettings);
+-
+-  const ThemeIcon = settings.theme === 'light' ? Sun : settings.theme === 'dark' ? Moon : Monitor;
+-  const nextTheme = settings.theme === 'light' ? 'dark' : settings.theme === 'dark' ? 'system' : 'light';
+-
 -  const messages = useAppStore((s) => s.messages);
-   const handleNewChat = () => {
+-  const handleNewChat = () => {
 -    // Don't create a new chat if the current one is empty
 -    if (messages.length === 0) {
 -      navigate('/');
 -      return;
 -    }
 -    createConversation(selectedModel);
++  const newChat = () => {
 +    startNewChat();
      navigate('/');
-+    if (window.innerWidth < 768) useAppStore.getState().setSidebarOpen(false);   // phone (2026-12-01)
++    if (window.innerWidth < 768) setOpen(false);   // phone (2026-12-01)
    };
  
 -  const navItems = [
@@ -2224,16 +2226,7 @@ index a4a5b67..c65040c 100644
 -    { path: '/settings', icon: Settings, label: 'Settings' },
 -    { path: '/get-started', icon: Rocket, label: 'Get Started' },
 -  ];
-+  const rowClass = (active: boolean) =>
-+    `relative flex items-center gap-3 w-full h-9 px-3 rounded-lg text-[14px] text-left cursor-pointer transition-colors ${
-+      active
-+        ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text)]'
-+        : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text)]'
-+    }`;
-+  // 2026-12-15 ("make the icon alignment like claude"): every icon sits in the same 20px slot, same size and
-+  // colour, so all labels start on one line - like Claude's sidebar.
-+  const slot = 'w-5 h-5 flex items-center justify-center shrink-0';
- 
+-
    return (
 -    <>
 -      {/* Collapse button when sidebar is closed */}
@@ -2248,37 +2241,7 @@ index a4a5b67..c65040c 100644
 -          <PanelLeft size={18} />
 -        </button>
 -      )}
-+    <aside
-+      className={`
-+        jv-sidebar flex flex-col h-full shrink-0 transition-all duration-200 ease-in-out overflow-hidden
-+        fixed md:relative z-30
-+        ${sidebarOpen ? 'w-[268px]' : 'w-0'}
-+      `}
-+      aria-label="Chats and pages"
-+    >
-+      <div className="flex flex-col h-full w-[268px]">
-+        {/* Brand + hide */}
-+        <div className="flex items-center justify-between h-14 pl-[22px] pr-3 shrink-0">
-+          <button
-+            type="button"
-+            onClick={() => navigate('/')}
-+            className="flex items-center gap-2.5 cursor-pointer rounded-lg"
-+            title="Back to the chat"
-+          >
-+            <JarvisMark size={24} />
-+            <span className="jarvis-wordmark">Jarvis</span>
-+          </button>
-+          <button
-+            type="button"
-+            onClick={toggleSidebar}
-+            className="p-2 rounded-xl cursor-pointer transition-colors text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)]"
-+            title="Hide the sidebar"
-+            aria-label="Hide the sidebar"
-+          >
-+            <PanelLeftClose size={17} />
-+          </button>
-+        </div>
- 
+-
 -      <aside
 -        className={`
 -          flex flex-col h-full shrink-0 transition-all duration-200 ease-in-out overflow-hidden
@@ -2302,8 +2265,15 @@ index a4a5b67..c65040c 100644
 -              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
 -              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
 -            >
--              <PanelLeftClose size={18} />
--            </button>
++    <aside className="jv-sidebar" data-open={open} data-chats={open && pathname === '/'} aria-label="Places and chats">
++      <Rail />
++      <div className="jv-chats">
++        <div className="jv-chats-in">
++          <div className="flex items-center justify-between h-14 pl-3 pr-1 shrink-0">
++            <h2 className="jv-chats-title">Chats</h2>
++            <button type="button" onClick={() => setOpen(false)} className="jv-icon" title="Hide the chats" aria-label="Hide the chats">
+               <PanelLeftClose size={18} />
+             </button>
 -            <div className="flex items-center gap-1">
 -              <button
 -                onClick={() => updateSettings({ theme: nextTheme })}
@@ -2315,103 +2285,21 @@ index a4a5b67..c65040c 100644
 -              >
 -                <ThemeIcon size={16} />
 -              </button>
-+        {/* New chat + search */}
-+        <div className="px-3 flex flex-col gap-0.5 shrink-0">
-+          <button
-+            type="button"
-+            onClick={handleNewChat}
-+            className={rowClass(false) + ' jv-newchat font-medium !text-[var(--color-text)]'}
-+          >
-+            <span className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
-+                  style={{ background: 'var(--color-mark)', color: 'var(--color-bg)' }}>
-+              <Plus size={14} strokeWidth={2.6} />
-+            </span>
-+            New chat
-+          </button>
-+          {/* Local change (2026-11-29, the user's video): the command center screen */}
-+          <button
-+            type="button"
-+            onClick={() => navigate('/command')}
-+            className={rowClass(location.pathname === '/command')}
-+            title="Today at a glance: top actions, weather, calendar, email, PC"
-+          >
-+            <span className={slot}><Radar size={16} /></span>
-+            Command center
-+          </button>
-+          {/* Local change (2026-12-08, "i want a memory map"): what Jarvis knows about the user (server page) */}
-+          <button
-+            type="button"
-+            onClick={() => { window.location.href = '/memory-map'; }}
-+            className={rowClass(false)}
-+            title="Everything Jarvis remembers about you, as a map"
-+          >
-+            <span className={slot}><Brain size={16} /></span>
-+            Memory map
-+          </button>
-+          {/* Local change (2026-12-15, "make connecting apps easier ... add skills like claude"): server pages */}
-+          <button
-+            type="button"
-+            onClick={() => { window.location.href = '/apps'; }}
-+            className={rowClass(false)}
-+            title="Connect other apps to Jarvis with one click or one key"
-+          >
-+            <span className={slot}><Plug size={16} /></span>
-+            Apps
-+          </button>
-+          <button
-+            type="button"
-+            onClick={() => { window.location.href = '/skills'; }}
-+            className={rowClass(false)}
-+            title="Saved know-how Jarvis follows for certain tasks"
-+          >
-+            <span className={slot}><Sparkles size={16} /></span>
-+            Skills
-+          </button>
-+          <label className="flex items-center gap-3 h-9 px-3 rounded-lg text-[14px] cursor-text transition-colors text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] focus-within:bg-[var(--color-bg-tertiary)]">
-+            <span className={slot}><Search size={16} /></span>
-+            <input
-+              type="text"
-+              placeholder="Search chats"
-+              value={searchQuery}
-+              onChange={(e) => setSearchQuery(e.target.value)}
-+              className="flex-1 min-w-0 bg-transparent outline-none text-[14px]"
-+              style={{ color: 'var(--color-text)' }}
-+              aria-label="Search chats"
-+            />
-+          </label>
-+        </div>
-+
-+        {/* Chats, grouped by day */}
-+        <div className="flex-1 overflow-y-auto px-3 mt-3">
-+          <ConversationList searchQuery={searchQuery} />
-+        </div>
-+
-+        {/* Settings, theme, and the other pages */}
-+        <nav className="px-3 pb-3 pt-2 flex flex-col gap-0.5 shrink-0">
-+          {moreOpen &&
-+            MORE_PAGES.map((item) => (
-               <button
+-              <button
 -                onClick={handleNewChat}
 -                className="p-2 rounded-lg transition-colors cursor-pointer"
 -                style={{ color: 'var(--color-text-secondary)' }}
 -                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
 -                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
 -                title="New chat"
-+                key={item.path}
-+                type="button"
-+                onClick={() => navigate(item.path)}
-+                className={rowClass(location.pathname === item.path)}
-               >
+-              >
 -                <Plus size={18} />
-+                <span className={slot}><item.icon size={16} /></span>
-+                {item.label}
-               </button>
+-              </button>
 -            </div>
--          </div>
+           </div>
 -
 -          {/* Model badge */}
-+            ))}
-           <button
+-          <button
 -            onClick={() => setCommandPaletteOpen(true)}
 -            className="mx-3 mb-2 flex items-center gap-2 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer"
 -            style={{
@@ -2421,11 +2309,7 @@ index a4a5b67..c65040c 100644
 -            }}
 -            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
 -            onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--color-bg-secondary)')}
-+            type="button"
-+            onClick={() => setMoreOpen(!moreOpen)}
-+            className={rowClass(false)}
-+            aria-expanded={moreOpen}
-           >
+-          >
 -            {modelLoading ? (
 -              <Loader2 size={14} className="animate-spin" style={{ color: 'var(--color-accent)' }} />
 -            ) : (
@@ -2454,8 +2338,8 @@ index a4a5b67..c65040c 100644
 -                ⌘K
 -              </kbd>
 -            )}
-+            <span className={slot}><ChevronRight size={16} className="transition-transform" style={{ transform: moreOpen ? 'rotate(90deg)' : 'none' }} /></span>
-+            {moreOpen ? 'Fewer' : 'More'}
++          <button type="button" onClick={newChat} className="jv-row jv-newchat">
++            <Plus size={18} strokeWidth={2.2} style={{ color: 'var(--color-mark)' }} /> New chat
            </button>
 -
 -          {/* Search */}
@@ -2463,12 +2347,7 @@ index a4a5b67..c65040c 100644
 -            <div
 -              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm"
 -              style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
-+          <div className="flex items-center gap-1">
-+            <button
-+              type="button"
-+              onClick={() => navigate('/settings')}
-+              className={rowClass(location.pathname === '/settings')}
-             >
+-            >
 -              <Search size={14} style={{ color: 'var(--color-text-tertiary)' }} />
 -              <input
 -                type="text"
@@ -2483,19 +2362,12 @@ index a4a5b67..c65040c 100644
 -
 -          {/* Conversation list */}
 -          <div className="flex-1 overflow-y-auto px-2">
--            <ConversationList searchQuery={searchQuery} />
-+              <span className={slot}><Settings size={16} /></span>
-+              Settings
-+            </button>
-+            <button
-+              type="button"
-+              onClick={() => updateSettings({ theme: nextTheme })}
-+              className="p-2.5 rounded-lg shrink-0 cursor-pointer transition-colors text-[var(--color-text-secondary)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg-tertiary)]"
-+              title={`Look: ${themeName[settings.theme] ?? settings.theme} (click for ${themeName[nextTheme] ?? nextTheme})`}
-+              aria-label="Switch between light and dark"
-+            >
-+              <ThemeIcon size={16} />
-+            </button>
++          <label className="jv-row jv-find">
++            <Search size={16} />
++            <input type="text" placeholder="Search chats" aria-label="Search chats" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
++          </label>
++          <div className="flex-1 min-h-0 overflow-y-auto mt-2 pb-3">
+             <ConversationList searchQuery={searchQuery} />
            </div>
 -
 -          {/* Bottom nav */}
@@ -2535,10 +2407,9 @@ index a4a5b67..c65040c 100644
 -              );
 -            })}
 -          </nav>
--        </div>
+         </div>
 -      </aside>
 -    </>
-+        </nav>
 +      </div>
 +    </aside>
    );
@@ -4192,13 +4063,13 @@ index f68be09..cfd0ed2 100644
    isStreaming: boolean;
    phase: string;
 diff --git a/frontend/tsconfig.tsbuildinfo b/frontend/tsconfig.tsbuildinfo
-index b82f31f..309af11 100644
+index b82f31f..0600cfa 100644
 --- a/frontend/tsconfig.tsbuildinfo
 +++ b/frontend/tsconfig.tsbuildinfo
 @@ -1 +1 @@
 -{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/approvalbell.tsx","./src/components/commandpalette.tsx","./src/components/errorboundary.tsx","./src/components/layout.tsx","./src/components/optinmodal.tsx","./src/components/setupscreen.tsx","./src/components/systempulse.tsx","./src/components/chat/audioplayer.tsx","./src/components/chat/chatarea.tsx","./src/components/chat/inputarea.tsx","./src/components/chat/messagebubble.tsx","./src/components/chat/micbutton.tsx","./src/components/chat/researchtimeline.tsx","./src/components/chat/streamingdots.tsx","./src/components/chat/systempanel.tsx","./src/components/chat/toolcallcard.tsx","./src/components/chat/xrayfooter.tsx","./src/components/dashboard/costcomparison.tsx","./src/components/dashboard/energydashboard.tsx","./src/components/dashboard/tracedebugger.tsx","./src/components/sidebar/conversationlist.tsx","./src/components/sidebar/sidebar.tsx","./src/components/setup/ingestdashboard.tsx","./src/components/setup/readyscreen.tsx","./src/components/setup/setupwizard.tsx","./src/components/setup/sourceconnectflow.tsx","./src/components/setup/sourcepicker.tsx","./src/components/ui/button.tsx","./src/components/ui/dialog.tsx","./src/components/ui/input.tsx","./src/components/ui/select.tsx","./src/components/ui/sonner.tsx","./src/components/ui/tooltip.tsx","./src/hooks/usespeech.ts","./src/lib/analytics.ts","./src/lib/api.ts","./src/lib/connectors-api.ts","./src/lib/deep-link.ts","./src/lib/profanity.ts","./src/lib/rehype-citations.ts","./src/lib/sse.ts","./src/lib/store.ts","./src/lib/useagentevents.ts","./src/lib/utils.ts","./src/pages/agentspage.tsx","./src/pages/chatpage.tsx","./src/pages/dashboardpage.tsx","./src/pages/datasourcespage.tsx","./src/pages/getstartedpage.tsx","./src/pages/logspage.tsx","./src/pages/settingspage.tsx","./src/types/connectors.ts","./src/types/index.ts"],"version":"5.7.3"}
 \ No newline at end of file
-+{"version":"7.0.2","root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/approvalbell.tsx","./src/components/commandpalette.tsx","./src/components/errorboundary.tsx","./src/components/inferencesourcesetup.test.tsx","./src/components/inferencesourcesetup.tsx","./src/components/jarvismark.tsx","./src/components/layout.tsx","./src/components/optinmodal.test.tsx","./src/components/optinmodal.tsx","./src/components/setupscreen.tsx","./src/components/systempulse.tsx","./src/components/workingorb.tsx","./src/components/chat/answertimer.test.tsx","./src/components/chat/answertimer.tsx","./src/components/chat/askcard.test.tsx","./src/components/chat/askcard.tsx","./src/components/chat/audioplayer.tsx","./src/components/chat/chatarea.tsx","./src/components/chat/chatheader.tsx","./src/components/chat/commandstrip.tsx","./src/components/chat/homehud.tsx","./src/components/chat/inputarea.tsx","./src/components/chat/livesteps.test.tsx","./src/components/chat/livesteps.tsx","./src/components/chat/messagebubble.tsx","./src/components/chat/micbutton.tsx","./src/components/chat/quickbuttons.tsx","./src/components/chat/researchtimeline.tsx","./src/components/chat/speakmessagebutton.test.tsx","./src/components/chat/speakmessagebutton.tsx","./src/components/chat/speakingorb.tsx","./src/components/chat/streamingdots.tsx","./src/components/chat/systempanel.tsx","./src/components/chat/toolcallcard.tsx","./src/components/chat/visionicons.tsx","./src/components/chat/xrayfooter.tsx","./src/components/command/commandtile.tsx","./src/components/dashboard/costcomparison.tsx","./src/components/dashboard/energydashboard.tsx","./src/components/dashboard/tracedebugger.tsx","./src/components/sidebar/conversationlist.tsx","./src/components/sidebar/sidebar.tsx","./src/components/setup/ingestdashboard.tsx","./src/components/setup/readyscreen.tsx","./src/components/setup/setupwizard.tsx","./src/components/setup/sourceconnectflow.tsx","./src/components/setup/sourcepicker.tsx","./src/components/ui/button.tsx","./src/components/ui/dialog.tsx","./src/components/ui/input.tsx","./src/components/ui/select.tsx","./src/components/ui/sonner.tsx","./src/components/ui/tooltip.tsx","./src/hooks/usespeech.ts","./src/hooks/usetts.ts","./src/lib/agent-schedule.test.ts","./src/lib/agent-schedule.ts","./src/lib/analytics-invitation.test.ts","./src/lib/analytics-invitation.ts","./src/lib/analytics.test.ts","./src/lib/analytics.ts","./src/lib/api.auth.test.ts","./src/lib/api.memory.test.ts","./src/lib/api.ts","./src/lib/askcard.test.ts","./src/lib/askcard.ts","./src/lib/chat-telemetry.test.ts","./src/lib/chat-telemetry.ts","./src/lib/chatcontrols.ts","./src/lib/chatsync.ts","./src/lib/command.ts","./src/lib/connectors-api.auth.test.ts","./src/lib/connectors-api.ts","./src/lib/deep-link.ts","./src/lib/markdown-math.test.tsx","./src/lib/message-text.test.ts","./src/lib/message-text.ts","./src/lib/model-capabilities.test.ts","./src/lib/model-capabilities.ts","./src/lib/model-name.ts","./src/lib/nextmessage.test.ts","./src/lib/nextmessage.ts","./src/lib/polyfills.test.ts","./src/lib/polyfills.ts","./src/lib/profanity.ts","./src/lib/rehype-citations.ts","./src/lib/screenanswer.ts","./src/lib/sse.ts","./src/lib/store.models.test.ts","./src/lib/store.stream-ownership.test.ts","./src/lib/store.tool-call-repair.test.ts","./src/lib/store.ts","./src/lib/supabase.ts","./src/lib/tool-call.test.ts","./src/lib/tool-call.ts","./src/lib/toollabels.ts","./src/lib/tts.test.ts","./src/lib/tts.ts","./src/lib/useagentevents.test.ts","./src/lib/useagentevents.ts","./src/lib/utils.ts","./src/lib/voicemode.ts","./src/pages/agentspage.tsx","./src/pages/chatpage.tsx","./src/pages/commandcenterpage.tsx","./src/pages/dashboardpage.tsx","./src/pages/datasourcespage.lifecycle.test.tsx","./src/pages/datasourcespage.tsx","./src/pages/getstartedpage.tsx","./src/pages/logspage.tsx","./src/pages/screenanswerpage.tsx","./src/pages/settingspage.cloud-providers.test.tsx","./src/pages/settingspage.memory.test.tsx","./src/pages/settingspage.tsx","./src/types/connectors.ts","./src/types/index.ts"],"packageJsons":["./node_modules/@base-ui/react/package.json","./node_modules/@base-ui/utils/package.json","./node_modules/@floating-ui/core/package.json","./node_modules/@floating-ui/dom/package.json","./node_modules/@floating-ui/react-dom/package.json","./node_modules/@floating-ui/utils/dom/package.json","./node_modules/@floating-ui/utils/package.json","./node_modules/@posthog/browser-common/package.json","./node_modules/@posthog/core/package.json","./node_modules/@posthog/types/package.json","./node_modules/@reduxjs/toolkit/package.json","./node_modules/@tauri-apps/api/package.json","./node_modules/@tauri-apps/plugin-dialog/package.json","./node_modules/@tauri-apps/plugin-process/package.json","./node_modules/@tauri-apps/plugin-updater/package.json","./node_modules/@types/chai/package.json","./node_modules/@types/d3-path/package.json","./node_modules/@types/d3-scale/package.json","./node_modules/@types/d3-shape/package.json","./node_modules/@types/d3-time/package.json","./node_modules/@types/deep-eql/package.json","./node_modules/@types/hast/package.json","./node_modules/@types/katex/package.json","./node_modules/@types/mdast/package.json","./node_modules/@types/react-dom/package.json","./node_modules/@types/react/package.json","./node_modules/@types/unist/package.json","./node_modules/@vitest/mocker/package.json","./node_modules/assertion-error/package.json","./node_modules/chai/package.json","./node_modules/class-variance-authority/package.json","./node_modules/clsx/package.json","./node_modules/cookie-es/package.json","./node_modules/csstype/package.json","./node_modules/d3-path/package.json","./node_modules/d3-scale/package.json","./node_modules/d3-shape/package.json","./node_modules/d3-time/package.json","./node_modules/decimal.js-light/package.json","./node_modules/expect-type/package.json","./node_modules/framer-motion/package.json","./node_modules/highlight.js/package.json","./node_modules/immer/package.json","./node_modules/jiti/package.json","./node_modules/katex/package.json","./node_modules/lowlight/package.json","./node_modules/lucide-react/package.json","./node_modules/markdown-table/package.json","./node_modules/mdast-util-from-markdown/package.json","./node_modules/mdast-util-gfm-footnote/package.json","./node_modules/mdast-util-gfm-table/package.json","./node_modules/mdast-util-gfm/package.json","./node_modules/mdast-util-math/package.json","./node_modules/mdast-util-to-hast/package.json","./node_modules/mdast-util-to-markdown/package.json","./node_modules/micromark-extension-gfm-footnote/package.json","./node_modules/micromark-extension-gfm-strikethrough/package.json","./node_modules/micromark-extension-gfm/package.json","./node_modules/micromark-util-types/package.json","./node_modules/motion-dom/package.json","./node_modules/motion-utils/package.json","./node_modules/motion/package.json","./node_modules/motion/react/package.json","./node_modules/posthog-js/package.json","./node_modules/react-dom/package.json","./node_modules/react-is/package.json","./node_modules/react-markdown/package.json","./node_modules/react-redux/package.json","./node_modules/react-router/package.json","./node_modules/react/package.json","./node_modules/recharts/package.json","./node_modules/redux-thunk/package.json","./node_modules/redux/package.json","./node_modules/rehype-highlight/package.json","./node_modules/rehype-katex/package.json","./node_modules/remark-gfm/package.json","./node_modules/remark-math/package.json","./node_modules/remark-rehype/package.json","./node_modules/reselect/package.json","./node_modules/sonner/package.json","./node_modules/tailwind-merge/package.json","./node_modules/terser/package.json","./node_modules/tinybench/package.json","./node_modules/trough/package.json","./node_modules/unified/package.json","./node_modules/use-sync-external-store/package.json","./node_modules/vfile-message/package.json","./node_modules/vfile/package.json","./node_modules/victory-vendor/package.json","./node_modules/vite/package.json","./node_modules/vitest/package.json","./node_modules/zustand/package.json","./package.json"],"missingPackageJsons":["./node_modules/@base-ui/react/accordion/header/package.json","./node_modules/@base-ui/react/accordion/item/package.json","./node_modules/@base-ui/react/accordion/package.json","./node_modules/@base-ui/react/accordion/panel/package.json","./node_modules/@base-ui/react/accordion/root/package.json","./node_modules/@base-ui/react/accordion/trigger/package.json","./node_modules/@base-ui/react/alert-dialog/package.json","./node_modules/@base-ui/react/alert-dialog/root/package.json","./node_modules/@base-ui/react/alert-dialog/trigger/package.json","./node_modules/@base-ui/react/autocomplete/input-group/package.json","./node_modules/@base-ui/react/autocomplete/item/package.json","./node_modules/@base-ui/react/autocomplete/package.json","./node_modules/@base-ui/react/autocomplete/root/package.json","./node_modules/@base-ui/react/autocomplete/separator/package.json","./node_modules/@base-ui/react/autocomplete/trigger/package.json","./node_modules/@base-ui/react/autocomplete/value/package.json","./node_modules/@base-ui/react/avatar/fallback/package.json","./node_modules/@base-ui/react/avatar/image/package.json","./node_modules/@base-ui/react/avatar/package.json","./node_modules/@base-ui/react/avatar/root/package.json","./node_modules/@base-ui/react/button/package.json","./node_modules/@base-ui/react/checkbox-group/package.json","./node_modules/@base-ui/react/checkbox/indicator/package.json","./node_modules/@base-ui/react/checkbox/package.json","./node_modules/@base-ui/react/checkbox/root/package.json","./node_modules/@base-ui/react/collapsible/package.json","./node_modules/@base-ui/react/collapsible/panel/package.json","./node_modules/@base-ui/react/collapsible/root/package.json","./node_modules/@base-ui/react/collapsible/trigger/package.json","./node_modules/@base-ui/react/combobox/arrow/package.json","./node_modules/@base-ui/react/combobox/backdrop/package.json","./node_modules/@base-ui/react/combobox/chip-remove/package.json","./node_modules/@base-ui/react/combobox/chip/package.json","./node_modules/@base-ui/react/combobox/chips/package.json","./node_modules/@base-ui/react/combobox/clear/package.json","./node_modules/@base-ui/react/combobox/collection/package.json","./node_modules/@base-ui/react/combobox/empty/package.json","./node_modules/@base-ui/react/combobox/group-label/package.json","./node_modules/@base-ui/react/combobox/group/package.json","./node_modules/@base-ui/react/combobox/icon/package.json","./node_modules/@base-ui/react/combobox/input-group/package.json","./node_modules/@base-ui/react/combobox/input/package.json","./node_modules/@base-ui/react/combobox/item-indicator/package.json","./node_modules/@base-ui/react/combobox/item/package.json","./node_modules/@base-ui/react/combobox/items/package.json","./node_modules/@base-ui/react/combobox/label/package.json","./node_modules/@base-ui/react/combobox/list/package.json","./node_modules/@base-ui/react/combobox/package.json","./node_modules/@base-ui/react/combobox/popup/package.json","./node_modules/@base-ui/react/combobox/portal/package.json","./node_modules/@base-ui/react/combobox/positioner/package.json","./node_modules/@base-ui/react/combobox/root/package.json","./node_modules/@base-ui/react/combobox/root/utils/package.json","./node_modules/@base-ui/react/combobox/row/package.json","./node_modules/@base-ui/react/combobox/separator/package.json","./node_modules/@base-ui/react/combobox/status/package.json","./node_modules/@base-ui/react/combobox/trigger/package.json","./node_modules/@base-ui/react/combobox/value/package.json","./node_modules/@base-ui/react/context-menu/package.json","./node_modules/@base-ui/react/context-menu/positioner/package.json","./node_modules/@base-ui/react/context-menu/root/package.json","./node_modules/@base-ui/react/context-menu/trigger/package.json","./node_modules/@base-ui/react/csp-provider/package.json","./node_modules/@base-ui/react/dialog/backdrop/package.json","./node_modules/@base-ui/react/dialog/close/package.json","./node_modules/@base-ui/react/dialog/description/package.json","./node_modules/@base-ui/react/dialog/package.json","./node_modules/@base-ui/react/dialog/popup/package.json","./node_modules/@base-ui/react/dialog/portal/package.json","./node_modules/@base-ui/react/dialog/root/package.json","./node_modules/@base-ui/react/dialog/store/package.json","./node_modules/@base-ui/react/dialog/title/package.json","./node_modules/@base-ui/react/dialog/trigger/package.json","./node_modules/@base-ui/react/dialog/viewport/package.json","./node_modules/@base-ui/react/direction-provider/package.json","./node_modules/@base-ui/react/drawer/backdrop/package.json","./node_modules/@base-ui/react/drawer/close/package.json","./node_modules/@base-ui/react/drawer/content/package.json","./node_modules/@base-ui/react/drawer/description/package.json","./node_modules/@base-ui/react/drawer/indent-background/package.json","./node_modules/@base-ui/react/drawer/indent/package.json","./node_modules/@base-ui/react/drawer/package.json","./node_modules/@base-ui/react/drawer/popup/package.json","./node_modules/@base-ui/react/drawer/portal/package.json","./node_modules/@base-ui/react/drawer/provider/package.json","./node_modules/@base-ui/react/drawer/root/package.json","./node_modules/@base-ui/react/drawer/swipe-area/package.json","./node_modules/@base-ui/react/drawer/title/package.json","./node_modules/@base-ui/react/drawer/trigger/package.json","./node_modules/@base-ui/react/drawer/viewport/package.json","./node_modules/@base-ui/react/drawer/virtual-keyboard-provider/package.json","./node_modules/@base-ui/react/field/control/package.json","./node_modules/@base-ui/react/field/description/package.json","./node_modules/@base-ui/react/field/error/package.json","./node_modules/@base-ui/react/field/item/package.json","./node_modules/@base-ui/react/field/label/package.json","./node_modules/@base-ui/react/field/package.json","./node_modules/@base-ui/react/field/root/package.json","./node_modules/@base-ui/react/field/validity/package.json","./node_modules/@base-ui/react/fieldset/legend/package.json","./node_modules/@base-ui/react/fieldset/package.json","./node_modules/@base-ui/react/fieldset/root/package.json","./node_modules/@base-ui/react/floating-ui-react/components/package.json","./node_modules/@base-ui/react/floating-ui-react/hooks/package.json","./node_modules/@base-ui/react/floating-ui-react/package.json","./node_modules/@base-ui/react/floating-ui-react/utils/package.json","./node_modules/@base-ui/react/form/package.json","./node_modules/@base-ui/react/input/package.json","./node_modules/@base-ui/react/internals/direction-context/package.json","./node_modules/@base-ui/react/internals/form-context/package.json","./node_modules/@base-ui/react/internals/package.json","./node_modules/@base-ui/react/menu/arrow/package.json","./node_modules/@base-ui/react/menu/backdrop/package.json","./node_modules/@base-ui/react/menu/checkbox-item-indicator/package.json","./node_modules/@base-ui/react/menu/checkbox-item/package.json","./node_modules/@base-ui/react/menu/group-label/package.json","./node_modules/@base-ui/react/menu/group/package.json","./node_modules/@base-ui/react/menu/item/package.json","./node_modules/@base-ui/react/menu/link-item/package.json","./node_modules/@base-ui/react/menu/package.json","./node_modules/@base-ui/react/menu/popup/package.json","./node_modules/@base-ui/react/menu/portal/package.json","./node_modules/@base-ui/react/menu/positioner/package.json","./node_modules/@base-ui/react/menu/radio-group/package.json","./node_modules/@base-ui/react/menu/radio-item-indicator/package.json","./node_modules/@base-ui/react/menu/radio-item/package.json","./node_modules/@base-ui/react/menu/root/package.json","./node_modules/@base-ui/react/menu/store/package.json","./node_modules/@base-ui/react/menu/submenu-root/package.json","./node_modules/@base-ui/react/menu/submenu-trigger/package.json","./node_modules/@base-ui/react/menu/trigger/package.json","./node_modules/@base-ui/react/menu/viewport/package.json","./node_modules/@base-ui/react/menubar/package.json","./node_modules/@base-ui/react/merge-props/package.json","./node_modules/@base-ui/react/meter/indicator/package.json","./node_modules/@base-ui/react/meter/label/package.json","./node_modules/@base-ui/react/meter/package.json","./node_modules/@base-ui/react/meter/root/package.json","./node_modules/@base-ui/react/meter/track/package.json","./node_modules/@base-ui/react/meter/value/package.json","./node_modules/@base-ui/react/navigation-menu/arrow/package.json","./node_modules/@base-ui/react/navigation-menu/backdrop/package.json","./node_modules/@base-ui/react/navigation-menu/content/package.json","./node_modules/@base-ui/react/navigation-menu/icon/package.json","./node_modules/@base-ui/react/navigation-menu/item/package.json","./node_modules/@base-ui/react/navigation-menu/link/package.json","./node_modules/@base-ui/react/navigation-menu/list/package.json","./node_modules/@base-ui/react/navigation-menu/package.json","./node_modules/@base-ui/react/navigation-menu/popup/package.json","./node_modules/@base-ui/react/navigation-menu/portal/package.json","./node_modules/@base-ui/react/navigation-menu/positioner/package.json","./node_modules/@base-ui/react/navigation-menu/root/package.json","./node_modules/@base-ui/react/navigation-menu/trigger/package.json","./node_modules/@base-ui/react/navigation-menu/viewport/package.json","./node_modules/@base-ui/react/number-field/decrement/package.json","./node_modules/@base-ui/react/number-field/group/package.json","./node_modules/@base-ui/react/number-field/increment/package.json","./node_modules/@base-ui/react/number-field/input/package.json","./node_modules/@base-ui/react/number-field/package.json","./node_modules/@base-ui/react/number-field/root/package.json","./node_modules/@base-ui/react/number-field/scrub-area-cursor/package.json","./node_modules/@base-ui/react/number-field/scrub-area/package.json","./node_modules/@base-ui/react/number-field/utils/package.json","./node_modules/@base-ui/react/otp-field/input/package.json","./node_modules/@base-ui/react/otp-field/package.json","./node_modules/@base-ui/react/otp-field/root/package.json","./node_modules/@base-ui/react/otp-field/utils/package.json","./node_modules/@base-ui/react/popover/arrow/package.json","./node_modules/@base-ui/react/popover/backdrop/package.json","./node_modules/@base-ui/react/popover/close/package.json","./node_modules/@base-ui/react/popover/description/package.json","./node_modules/@base-ui/react/popover/package.json","./node_modules/@base-ui/react/popover/popup/package.json","./node_modules/@base-ui/react/popover/portal/package.json","./node_modules/@base-ui/react/popover/positioner/package.json","./node_modules/@base-ui/react/popover/root/package.json","./node_modules/@base-ui/react/popover/store/package.json","./node_modules/@base-ui/react/popover/title/package.json","./node_modules/@base-ui/react/popover/trigger/package.json","./node_modules/@base-ui/react/popover/viewport/package.json","./node_modules/@base-ui/react/preview-card/arrow/package.json","./node_modules/@base-ui/react/preview-card/backdrop/package.json","./node_modules/@base-ui/react/preview-card/package.json","./node_modules/@base-ui/react/preview-card/popup/package.json","./node_modules/@base-ui/react/preview-card/portal/package.json","./node_modules/@base-ui/react/preview-card/positioner/package.json","./node_modules/@base-ui/react/preview-card/root/package.json","./node_modules/@base-ui/react/preview-card/store/package.json","./node_modules/@base-ui/react/preview-card/trigger/package.json","./node_modules/@base-ui/react/preview-card/viewport/package.json","./node_modules/@base-ui/react/progress/indicator/package.json","./node_modules/@base-ui/react/progress/label/package.json","./node_modules/@base-ui/react/progress/package.json","./node_modules/@base-ui/react/progress/root/package.json","./node_modules/@base-ui/react/progress/track/package.json","./node_modules/@base-ui/react/progress/value/package.json","./node_modules/@base-ui/react/radio-group/package.json","./node_modules/@base-ui/react/radio/indicator/package.json","./node_modules/@base-ui/react/radio/package.json","./node_modules/@base-ui/react/radio/root/package.json","./node_modules/@base-ui/react/scroll-area/content/package.json","./node_modules/@base-ui/react/scroll-area/corner/package.json","./node_modules/@base-ui/react/scroll-area/package.json","./node_modules/@base-ui/react/scroll-area/root/package.json","./node_modules/@base-ui/react/scroll-area/scrollbar/package.json","./node_modules/@base-ui/react/scroll-area/thumb/package.json","./node_modules/@base-ui/react/scroll-area/viewport/package.json","./node_modules/@base-ui/react/select/arrow/package.json","./node_modules/@base-ui/react/select/backdrop/package.json","./node_modules/@base-ui/react/select/group-label/package.json","./node_modules/@base-ui/react/select/group/package.json","./node_modules/@base-ui/react/select/icon/package.json","./node_modules/@base-ui/react/select/item-indicator/package.json","./node_modules/@base-ui/react/select/item-text/package.json","./node_modules/@base-ui/react/select/item/package.json","./node_modules/@base-ui/react/select/label/package.json","./node_modules/@base-ui/react/select/list/package.json","./node_modules/@base-ui/react/select/package.json","./node_modules/@base-ui/react/select/popup/package.json","./node_modules/@base-ui/react/select/portal/package.json","./node_modules/@base-ui/react/select/positioner/package.json","./node_modules/@base-ui/react/select/root/package.json","./node_modules/@base-ui/react/select/scroll-down-arrow/package.json","./node_modules/@base-ui/react/select/scroll-up-arrow/package.json","./node_modules/@base-ui/react/select/separator/package.json","./node_modules/@base-ui/react/select/trigger/package.json","./node_modules/@base-ui/react/select/value/package.json","./node_modules/@base-ui/react/separator/package.json","./node_modules/@base-ui/react/slider/control/package.json","./node_modules/@base-ui/react/slider/indicator/package.json","./node_modules/@base-ui/react/slider/label/package.json","./node_modules/@base-ui/react/slider/package.json","./node_modules/@base-ui/react/slider/root/package.json","./node_modules/@base-ui/react/slider/thumb/package.json","./node_modules/@base-ui/react/slider/track/package.json","./node_modules/@base-ui/react/slider/value/package.json","./node_modules/@base-ui/react/switch/package.json","./node_modules/@base-ui/react/switch/root/package.json","./node_modules/@base-ui/react/switch/thumb/package.json","./node_modules/@base-ui/react/tabs/indicator/package.json","./node_modules/@base-ui/react/tabs/list/package.json","./node_modules/@base-ui/react/tabs/package.json","./node_modules/@base-ui/react/tabs/panel/package.json","./node_modules/@base-ui/react/tabs/root/package.json","./node_modules/@base-ui/react/tabs/tab/package.json","./node_modules/@base-ui/react/toast/action/package.json","./node_modules/@base-ui/react/toast/arrow/package.json","./node_modules/@base-ui/react/toast/close/package.json","./node_modules/@base-ui/react/toast/content/package.json","./node_modules/@base-ui/react/toast/description/package.json","./node_modules/@base-ui/react/toast/package.json","./node_modules/@base-ui/react/toast/portal/package.json","./node_modules/@base-ui/react/toast/positioner/package.json","./node_modules/@base-ui/react/toast/provider/package.json","./node_modules/@base-ui/react/toast/root/package.json","./node_modules/@base-ui/react/toast/title/package.json","./node_modules/@base-ui/react/toast/viewport/package.json","./node_modules/@base-ui/react/toggle-group/package.json","./node_modules/@base-ui/react/toggle/package.json","./node_modules/@base-ui/react/toolbar/button/package.json","./node_modules/@base-ui/react/toolbar/group/package.json","./node_modules/@base-ui/react/toolbar/input/package.json","./node_modules/@base-ui/react/toolbar/link/package.json","./node_modules/@base-ui/react/toolbar/package.json","./node_modules/@base-ui/react/toolbar/root/package.json","./node_modules/@base-ui/react/toolbar/separator/package.json","./node_modules/@base-ui/react/tooltip/arrow/package.json","./node_modules/@base-ui/react/tooltip/package.json","./node_modules/@base-ui/react/tooltip/popup/package.json","./node_modules/@base-ui/react/tooltip/portal/package.json","./node_modules/@base-ui/react/tooltip/positioner/package.json","./node_modules/@base-ui/react/tooltip/provider/package.json","./node_modules/@base-ui/react/tooltip/root/package.json","./node_modules/@base-ui/react/tooltip/store/package.json","./node_modules/@base-ui/react/tooltip/trigger/package.json","./node_modules/@base-ui/react/tooltip/viewport/package.json","./node_modules/@base-ui/react/types/package.json","./node_modules/@base-ui/react/use-render/package.json","./node_modules/@base-ui/react/utils/package.json","./node_modules/@base-ui/react/utils/popups/package.json","./node_modules/@base-ui/utils/shadowDom/package.json","./node_modules/@base-ui/utils/store/package.json","./node_modules/@base-ui/utils/useEnhancedClickHandler/package.json","./node_modules/@base-ui/utils/useTimeout/package.json","./node_modules/@date-fns/tz/package.json","./node_modules/@edge-runtime/vm/package.json","./node_modules/@floating-ui/core/dist/package.json","./node_modules/@floating-ui/dom/dist/package.json","./node_modules/@floating-ui/react-dom/dist/package.json","./node_modules/@floating-ui/utils/dist/package.json","./node_modules/@opentelemetry/api/package.json","./node_modules/@posthog/browser-common/dist/package.json","./node_modules/@posthog/browser-common/dist/types/package.json","./node_modules/@posthog/browser-common/dist/utils/package.json","./node_modules/@posthog/browser-common/feature-flags/package.json","./node_modules/@posthog/browser-common/utils/logger/package.json","./node_modules/@posthog/browser-common/utils/simple-event-emitter/package.json","./node_modules/@posthog/core/dist/error-tracking/coercers/package.json","./node_modules/@posthog/core/dist/error-tracking/package.json","./node_modules/@posthog/core/dist/error-tracking/parsers/package.json","./node_modules/@posthog/core/dist/logs/package.json","./node_modules/@posthog/core/dist/metrics/package.json","./node_modules/@posthog/core/dist/package.json","./node_modules/@posthog/core/dist/surveys/package.json","./node_modules/@posthog/core/dist/traces/package.json","./node_modules/@posthog/core/dist/utils/package.json","./node_modules/@posthog/core/dist/vendor/package.json","./node_modules/@posthog/types/dist/package.json","./node_modules/@reduxjs/toolkit/dist/package.json","./node_modules/@tauri-apps/api/core/package.json","./node_modules/@tauri-apps/plugin-dialog/dist-js/package.json","./node_modules/@tauri-apps/plugin-process/dist-js/package.json","./node_modules/@tauri-apps/plugin-updater/dist-js/package.json","./node_modules/@types/highlight.js/package.json","./node_modules/@types/highlight.js/private/package.json","./node_modules/@types/katex/dist/katex.min.css/package.json","./node_modules/@types/node/package.json","./node_modules/@types/posthog__browser-common/feature-flags/package.json","./node_modules/@types/posthog__browser-common/package.json","./node_modules/@types/react-dom/client/package.json","./node_modules/@types/react-dom/server/package.json","./node_modules/@types/react/jsx-runtime/package.json","./node_modules/@types/vite/client/package.json","./node_modules/@vitejs/devtools/package.json","./node_modules/@vitest/browser-playwright/package.json","./node_modules/@vitest/browser-preview/package.json","./node_modules/@vitest/browser-webdriverio/package.json","./node_modules/@vitest/coverage-istanbul/package.json","./node_modules/@vitest/coverage-v8/package.json","./node_modules/@vitest/mocker/dist/package.json","./node_modules/@vitest/ui/package.json","./node_modules/class-variance-authority/dist/package.json","./node_modules/cookie-es/dist/package.json","./node_modules/date-fns/package.json","./node_modules/deep-eql/package.json","./node_modules/esbuild/package.json","./node_modules/expect-type/dist/package.json","./node_modules/framer-motion/dist/package.json","./node_modules/happy-dom/package.json","./node_modules/hast/package.json","./node_modules/highlight.js/private/package.json","./node_modules/highlight.js/types/package.json","./node_modules/immer/dist/package.json","./node_modules/jsdom/package.json","./node_modules/katex/dist/katex.min.css/package.json","./node_modules/katex/types/package.json","./node_modules/less/package.json","./node_modules/lowlight/lib/package.json","./node_modules/lucide-react/dist/package.json","./node_modules/mdast-util-from-markdown/lib/package.json","./node_modules/mdast-util-gfm-footnote/lib/package.json","./node_modules/mdast-util-gfm-table/lib/package.json","./node_modules/mdast-util-gfm/lib/package.json","./node_modules/mdast-util-math/lib/package.json","./node_modules/mdast-util-to-hast/lib/handlers/package.json","./node_modules/mdast-util-to-hast/lib/package.json","./node_modules/mdast-util-to-markdown/lib/handle/package.json","./node_modules/mdast-util-to-markdown/lib/package.json","./node_modules/mdast/package.json","./node_modules/micromark-extension-gfm-footnote/lib/package.json","./node_modules/micromark-extension-gfm-strikethrough/lib/package.json","./node_modules/motion-dom/dist/package.json","./node_modules/motion-utils/dist/package.json","./node_modules/motion/dist/package.json","./node_modules/msw/package.json","./node_modules/posthog-js/dist/package.json","./node_modules/react-dom/client/package.json","./node_modules/react-dom/server/package.json","./node_modules/react-markdown/lib/package.json","./node_modules/react-router/dist/package.json","./node_modules/react-router/dist/production/lib/dom/package.json","./node_modules/react-router/dist/production/lib/dom/ssr/package.json","./node_modules/react-router/dist/production/lib/package.json","./node_modules/react-router/dist/production/lib/router/package.json","./node_modules/react-router/dist/production/lib/rsc/package.json","./node_modules/react-router/dist/production/lib/server-runtime/package.json","./node_modules/react-router/dist/production/lib/server-runtime/sessions/package.json","./node_modules/react-router/dist/production/lib/types/package.json","./node_modules/react-router/dist/production/package.json","./node_modules/react/jsx-runtime/package.json","./node_modules/recharts/types/animation/package.json","./node_modules/recharts/types/cartesian/package.json","./node_modules/recharts/types/chart/package.json","./node_modules/recharts/types/component/package.json","./node_modules/recharts/types/container/package.json","./node_modules/recharts/types/context/package.json","./node_modules/recharts/types/package.json","./node_modules/recharts/types/polar/package.json","./node_modules/recharts/types/shape/package.json","./node_modules/recharts/types/state/package.json","./node_modules/recharts/types/state/selectors/combiners/package.json","./node_modules/recharts/types/state/selectors/package.json","./node_modules/recharts/types/state/types/package.json","./node_modules/recharts/types/synchronisation/package.json","./node_modules/recharts/types/theme/package.json","./node_modules/recharts/types/util/package.json","./node_modules/recharts/types/util/payload/package.json","./node_modules/recharts/types/util/scale/package.json","./node_modules/recharts/types/util/stacks/package.json","./node_modules/recharts/types/zIndex/package.json","./node_modules/redux-thunk/dist/package.json","./node_modules/redux/dist/package.json","./node_modules/rehype-highlight/lib/package.json","./node_modules/rehype-katex/lib/package.json","./node_modules/remark-gfm/lib/package.json","./node_modules/remark-math/lib/package.json","./node_modules/remark-rehype/lib/package.json","./node_modules/reselect/dist/package.json","./node_modules/sass-embedded/package.json","./node_modules/sass/package.json","./node_modules/sonner/dist/package.json","./node_modules/stylus/package.json","./node_modules/sugarss/package.json","./node_modules/tailwind-merge/dist/package.json","./node_modules/tinybench/dist/package.json","./node_modules/trough/lib/package.json","./node_modules/tsx/package.json","./node_modules/unified/lib/package.json","./node_modules/unist/package.json","./node_modules/vfile-message/lib/package.json","./node_modules/vfile/lib/package.json","./node_modules/victory-vendor/d3-scale/package.json","./node_modules/victory-vendor/d3-shape/package.json","./node_modules/vite/client/package.json","./node_modules/vite/dist/node/chunks/package.json","./node_modules/vite/dist/node/package.json","./node_modules/vite/dist/package.json","./node_modules/vite/module-runner/package.json","./node_modules/vite/types/package.json","./node_modules/vitest/dist/chunks/package.json","./node_modules/vitest/dist/package.json","./node_modules/vitest/node_modules/@vitest/mocker/package.json","./node_modules/vitest/node_modules/chai/package.json","./node_modules/vitest/node_modules/expect-type/package.json","./node_modules/vitest/node_modules/tinybench/package.json","./node_modules/vitest/node_modules/vite/module-runner/package.json","./node_modules/vitest/node_modules/vite/package.json","./node_modules/yaml/package.json","./node_modules/zustand/esm/package.json"]}
++{"version":"7.0.2","root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/approvalbell.tsx","./src/components/commandpalette.tsx","./src/components/errorboundary.tsx","./src/components/inferencesourcesetup.test.tsx","./src/components/inferencesourcesetup.tsx","./src/components/jarvismark.tsx","./src/components/layout.tsx","./src/components/optinmodal.test.tsx","./src/components/optinmodal.tsx","./src/components/setupscreen.tsx","./src/components/systempulse.tsx","./src/components/workingorb.tsx","./src/components/chat/answertimer.test.tsx","./src/components/chat/answertimer.tsx","./src/components/chat/askcard.test.tsx","./src/components/chat/askcard.tsx","./src/components/chat/audioplayer.tsx","./src/components/chat/chatarea.tsx","./src/components/chat/chatheader.tsx","./src/components/chat/commandstrip.tsx","./src/components/chat/homehud.tsx","./src/components/chat/inputarea.tsx","./src/components/chat/livesteps.test.tsx","./src/components/chat/livesteps.tsx","./src/components/chat/messagebubble.tsx","./src/components/chat/micbutton.tsx","./src/components/chat/quickbuttons.tsx","./src/components/chat/researchtimeline.tsx","./src/components/chat/speakmessagebutton.test.tsx","./src/components/chat/speakmessagebutton.tsx","./src/components/chat/speakingorb.tsx","./src/components/chat/streamingdots.tsx","./src/components/chat/systempanel.tsx","./src/components/chat/toolcallcard.tsx","./src/components/chat/visionicons.tsx","./src/components/chat/xrayfooter.tsx","./src/components/command/commandtile.tsx","./src/components/dashboard/costcomparison.tsx","./src/components/dashboard/energydashboard.tsx","./src/components/dashboard/tracedebugger.tsx","./src/components/sidebar/conversationlist.tsx","./src/components/sidebar/rail.test.tsx","./src/components/sidebar/rail.tsx","./src/components/sidebar/sidebar.tsx","./src/components/setup/ingestdashboard.tsx","./src/components/setup/readyscreen.tsx","./src/components/setup/setupwizard.tsx","./src/components/setup/sourceconnectflow.tsx","./src/components/setup/sourcepicker.tsx","./src/components/ui/button.tsx","./src/components/ui/dialog.tsx","./src/components/ui/input.tsx","./src/components/ui/select.tsx","./src/components/ui/sonner.tsx","./src/components/ui/tooltip.tsx","./src/hooks/usespeech.ts","./src/hooks/usetts.ts","./src/lib/agent-schedule.test.ts","./src/lib/agent-schedule.ts","./src/lib/analytics-invitation.test.ts","./src/lib/analytics-invitation.ts","./src/lib/analytics.test.ts","./src/lib/analytics.ts","./src/lib/api.auth.test.ts","./src/lib/api.memory.test.ts","./src/lib/api.ts","./src/lib/askcard.test.ts","./src/lib/askcard.ts","./src/lib/chat-telemetry.test.ts","./src/lib/chat-telemetry.ts","./src/lib/chatcontrols.ts","./src/lib/chatsync.ts","./src/lib/command.ts","./src/lib/connectors-api.auth.test.ts","./src/lib/connectors-api.ts","./src/lib/deep-link.ts","./src/lib/markdown-math.test.tsx","./src/lib/message-text.test.ts","./src/lib/message-text.ts","./src/lib/model-capabilities.test.ts","./src/lib/model-capabilities.ts","./src/lib/model-name.ts","./src/lib/nextmessage.test.ts","./src/lib/nextmessage.ts","./src/lib/polyfills.test.ts","./src/lib/polyfills.ts","./src/lib/profanity.ts","./src/lib/rehype-citations.ts","./src/lib/screenanswer.ts","./src/lib/sse.ts","./src/lib/store.models.test.ts","./src/lib/store.stream-ownership.test.ts","./src/lib/store.tool-call-repair.test.ts","./src/lib/store.ts","./src/lib/supabase.ts","./src/lib/tool-call.test.ts","./src/lib/tool-call.ts","./src/lib/toollabels.ts","./src/lib/tts.test.ts","./src/lib/tts.ts","./src/lib/useagentevents.test.ts","./src/lib/useagentevents.ts","./src/lib/utils.ts","./src/lib/voicemode.ts","./src/pages/agentspage.tsx","./src/pages/chatpage.tsx","./src/pages/commandcenterpage.tsx","./src/pages/dashboardpage.tsx","./src/pages/datasourcespage.lifecycle.test.tsx","./src/pages/datasourcespage.tsx","./src/pages/getstartedpage.tsx","./src/pages/logspage.tsx","./src/pages/screenanswerpage.tsx","./src/pages/settingspage.cloud-providers.test.tsx","./src/pages/settingspage.memory.test.tsx","./src/pages/settingspage.tsx","./src/types/connectors.ts","./src/types/index.ts"],"packageJsons":["./node_modules/@base-ui/react/package.json","./node_modules/@base-ui/utils/package.json","./node_modules/@floating-ui/core/package.json","./node_modules/@floating-ui/dom/package.json","./node_modules/@floating-ui/react-dom/package.json","./node_modules/@floating-ui/utils/dom/package.json","./node_modules/@floating-ui/utils/package.json","./node_modules/@posthog/browser-common/package.json","./node_modules/@posthog/core/package.json","./node_modules/@posthog/types/package.json","./node_modules/@reduxjs/toolkit/package.json","./node_modules/@tauri-apps/api/package.json","./node_modules/@tauri-apps/plugin-dialog/package.json","./node_modules/@tauri-apps/plugin-process/package.json","./node_modules/@tauri-apps/plugin-updater/package.json","./node_modules/@types/chai/package.json","./node_modules/@types/d3-path/package.json","./node_modules/@types/d3-scale/package.json","./node_modules/@types/d3-shape/package.json","./node_modules/@types/d3-time/package.json","./node_modules/@types/deep-eql/package.json","./node_modules/@types/hast/package.json","./node_modules/@types/katex/package.json","./node_modules/@types/mdast/package.json","./node_modules/@types/react-dom/package.json","./node_modules/@types/react/package.json","./node_modules/@types/unist/package.json","./node_modules/@vitest/mocker/package.json","./node_modules/assertion-error/package.json","./node_modules/chai/package.json","./node_modules/class-variance-authority/package.json","./node_modules/clsx/package.json","./node_modules/cookie-es/package.json","./node_modules/csstype/package.json","./node_modules/d3-path/package.json","./node_modules/d3-scale/package.json","./node_modules/d3-shape/package.json","./node_modules/d3-time/package.json","./node_modules/decimal.js-light/package.json","./node_modules/expect-type/package.json","./node_modules/framer-motion/package.json","./node_modules/highlight.js/package.json","./node_modules/immer/package.json","./node_modules/jiti/package.json","./node_modules/katex/package.json","./node_modules/lowlight/package.json","./node_modules/lucide-react/package.json","./node_modules/markdown-table/package.json","./node_modules/mdast-util-from-markdown/package.json","./node_modules/mdast-util-gfm-footnote/package.json","./node_modules/mdast-util-gfm-table/package.json","./node_modules/mdast-util-gfm/package.json","./node_modules/mdast-util-math/package.json","./node_modules/mdast-util-to-hast/package.json","./node_modules/mdast-util-to-markdown/package.json","./node_modules/micromark-extension-gfm-footnote/package.json","./node_modules/micromark-extension-gfm-strikethrough/package.json","./node_modules/micromark-extension-gfm/package.json","./node_modules/micromark-util-types/package.json","./node_modules/motion-dom/package.json","./node_modules/motion-utils/package.json","./node_modules/motion/package.json","./node_modules/motion/react/package.json","./node_modules/posthog-js/package.json","./node_modules/react-dom/package.json","./node_modules/react-is/package.json","./node_modules/react-markdown/package.json","./node_modules/react-redux/package.json","./node_modules/react-router/package.json","./node_modules/react/package.json","./node_modules/recharts/package.json","./node_modules/redux-thunk/package.json","./node_modules/redux/package.json","./node_modules/rehype-highlight/package.json","./node_modules/rehype-katex/package.json","./node_modules/remark-gfm/package.json","./node_modules/remark-math/package.json","./node_modules/remark-rehype/package.json","./node_modules/reselect/package.json","./node_modules/sonner/package.json","./node_modules/tailwind-merge/package.json","./node_modules/terser/package.json","./node_modules/tinybench/package.json","./node_modules/trough/package.json","./node_modules/unified/package.json","./node_modules/use-sync-external-store/package.json","./node_modules/vfile-message/package.json","./node_modules/vfile/package.json","./node_modules/victory-vendor/package.json","./node_modules/vite/package.json","./node_modules/vitest/package.json","./node_modules/zustand/package.json","./package.json"],"missingPackageJsons":["./node_modules/@base-ui/react/accordion/header/package.json","./node_modules/@base-ui/react/accordion/item/package.json","./node_modules/@base-ui/react/accordion/package.json","./node_modules/@base-ui/react/accordion/panel/package.json","./node_modules/@base-ui/react/accordion/root/package.json","./node_modules/@base-ui/react/accordion/trigger/package.json","./node_modules/@base-ui/react/alert-dialog/package.json","./node_modules/@base-ui/react/alert-dialog/root/package.json","./node_modules/@base-ui/react/alert-dialog/trigger/package.json","./node_modules/@base-ui/react/autocomplete/input-group/package.json","./node_modules/@base-ui/react/autocomplete/item/package.json","./node_modules/@base-ui/react/autocomplete/package.json","./node_modules/@base-ui/react/autocomplete/root/package.json","./node_modules/@base-ui/react/autocomplete/separator/package.json","./node_modules/@base-ui/react/autocomplete/trigger/package.json","./node_modules/@base-ui/react/autocomplete/value/package.json","./node_modules/@base-ui/react/avatar/fallback/package.json","./node_modules/@base-ui/react/avatar/image/package.json","./node_modules/@base-ui/react/avatar/package.json","./node_modules/@base-ui/react/avatar/root/package.json","./node_modules/@base-ui/react/button/package.json","./node_modules/@base-ui/react/checkbox-group/package.json","./node_modules/@base-ui/react/checkbox/indicator/package.json","./node_modules/@base-ui/react/checkbox/package.json","./node_modules/@base-ui/react/checkbox/root/package.json","./node_modules/@base-ui/react/collapsible/package.json","./node_modules/@base-ui/react/collapsible/panel/package.json","./node_modules/@base-ui/react/collapsible/root/package.json","./node_modules/@base-ui/react/collapsible/trigger/package.json","./node_modules/@base-ui/react/combobox/arrow/package.json","./node_modules/@base-ui/react/combobox/backdrop/package.json","./node_modules/@base-ui/react/combobox/chip-remove/package.json","./node_modules/@base-ui/react/combobox/chip/package.json","./node_modules/@base-ui/react/combobox/chips/package.json","./node_modules/@base-ui/react/combobox/clear/package.json","./node_modules/@base-ui/react/combobox/collection/package.json","./node_modules/@base-ui/react/combobox/empty/package.json","./node_modules/@base-ui/react/combobox/group-label/package.json","./node_modules/@base-ui/react/combobox/group/package.json","./node_modules/@base-ui/react/combobox/icon/package.json","./node_modules/@base-ui/react/combobox/input-group/package.json","./node_modules/@base-ui/react/combobox/input/package.json","./node_modules/@base-ui/react/combobox/item-indicator/package.json","./node_modules/@base-ui/react/combobox/item/package.json","./node_modules/@base-ui/react/combobox/items/package.json","./node_modules/@base-ui/react/combobox/label/package.json","./node_modules/@base-ui/react/combobox/list/package.json","./node_modules/@base-ui/react/combobox/package.json","./node_modules/@base-ui/react/combobox/popup/package.json","./node_modules/@base-ui/react/combobox/portal/package.json","./node_modules/@base-ui/react/combobox/positioner/package.json","./node_modules/@base-ui/react/combobox/root/package.json","./node_modules/@base-ui/react/combobox/root/utils/package.json","./node_modules/@base-ui/react/combobox/row/package.json","./node_modules/@base-ui/react/combobox/separator/package.json","./node_modules/@base-ui/react/combobox/status/package.json","./node_modules/@base-ui/react/combobox/trigger/package.json","./node_modules/@base-ui/react/combobox/value/package.json","./node_modules/@base-ui/react/context-menu/package.json","./node_modules/@base-ui/react/context-menu/positioner/package.json","./node_modules/@base-ui/react/context-menu/root/package.json","./node_modules/@base-ui/react/context-menu/trigger/package.json","./node_modules/@base-ui/react/csp-provider/package.json","./node_modules/@base-ui/react/dialog/backdrop/package.json","./node_modules/@base-ui/react/dialog/close/package.json","./node_modules/@base-ui/react/dialog/description/package.json","./node_modules/@base-ui/react/dialog/package.json","./node_modules/@base-ui/react/dialog/popup/package.json","./node_modules/@base-ui/react/dialog/portal/package.json","./node_modules/@base-ui/react/dialog/root/package.json","./node_modules/@base-ui/react/dialog/store/package.json","./node_modules/@base-ui/react/dialog/title/package.json","./node_modules/@base-ui/react/dialog/trigger/package.json","./node_modules/@base-ui/react/dialog/viewport/package.json","./node_modules/@base-ui/react/direction-provider/package.json","./node_modules/@base-ui/react/drawer/backdrop/package.json","./node_modules/@base-ui/react/drawer/close/package.json","./node_modules/@base-ui/react/drawer/content/package.json","./node_modules/@base-ui/react/drawer/description/package.json","./node_modules/@base-ui/react/drawer/indent-background/package.json","./node_modules/@base-ui/react/drawer/indent/package.json","./node_modules/@base-ui/react/drawer/package.json","./node_modules/@base-ui/react/drawer/popup/package.json","./node_modules/@base-ui/react/drawer/portal/package.json","./node_modules/@base-ui/react/drawer/provider/package.json","./node_modules/@base-ui/react/drawer/root/package.json","./node_modules/@base-ui/react/drawer/swipe-area/package.json","./node_modules/@base-ui/react/drawer/title/package.json","./node_modules/@base-ui/react/drawer/trigger/package.json","./node_modules/@base-ui/react/drawer/viewport/package.json","./node_modules/@base-ui/react/drawer/virtual-keyboard-provider/package.json","./node_modules/@base-ui/react/field/control/package.json","./node_modules/@base-ui/react/field/description/package.json","./node_modules/@base-ui/react/field/error/package.json","./node_modules/@base-ui/react/field/item/package.json","./node_modules/@base-ui/react/field/label/package.json","./node_modules/@base-ui/react/field/package.json","./node_modules/@base-ui/react/field/root/package.json","./node_modules/@base-ui/react/field/validity/package.json","./node_modules/@base-ui/react/fieldset/legend/package.json","./node_modules/@base-ui/react/fieldset/package.json","./node_modules/@base-ui/react/fieldset/root/package.json","./node_modules/@base-ui/react/floating-ui-react/components/package.json","./node_modules/@base-ui/react/floating-ui-react/hooks/package.json","./node_modules/@base-ui/react/floating-ui-react/package.json","./node_modules/@base-ui/react/floating-ui-react/utils/package.json","./node_modules/@base-ui/react/form/package.json","./node_modules/@base-ui/react/input/package.json","./node_modules/@base-ui/react/internals/direction-context/package.json","./node_modules/@base-ui/react/internals/form-context/package.json","./node_modules/@base-ui/react/internals/package.json","./node_modules/@base-ui/react/menu/arrow/package.json","./node_modules/@base-ui/react/menu/backdrop/package.json","./node_modules/@base-ui/react/menu/checkbox-item-indicator/package.json","./node_modules/@base-ui/react/menu/checkbox-item/package.json","./node_modules/@base-ui/react/menu/group-label/package.json","./node_modules/@base-ui/react/menu/group/package.json","./node_modules/@base-ui/react/menu/item/package.json","./node_modules/@base-ui/react/menu/link-item/package.json","./node_modules/@base-ui/react/menu/package.json","./node_modules/@base-ui/react/menu/popup/package.json","./node_modules/@base-ui/react/menu/portal/package.json","./node_modules/@base-ui/react/menu/positioner/package.json","./node_modules/@base-ui/react/menu/radio-group/package.json","./node_modules/@base-ui/react/menu/radio-item-indicator/package.json","./node_modules/@base-ui/react/menu/radio-item/package.json","./node_modules/@base-ui/react/menu/root/package.json","./node_modules/@base-ui/react/menu/store/package.json","./node_modules/@base-ui/react/menu/submenu-root/package.json","./node_modules/@base-ui/react/menu/submenu-trigger/package.json","./node_modules/@base-ui/react/menu/trigger/package.json","./node_modules/@base-ui/react/menu/viewport/package.json","./node_modules/@base-ui/react/menubar/package.json","./node_modules/@base-ui/react/merge-props/package.json","./node_modules/@base-ui/react/meter/indicator/package.json","./node_modules/@base-ui/react/meter/label/package.json","./node_modules/@base-ui/react/meter/package.json","./node_modules/@base-ui/react/meter/root/package.json","./node_modules/@base-ui/react/meter/track/package.json","./node_modules/@base-ui/react/meter/value/package.json","./node_modules/@base-ui/react/navigation-menu/arrow/package.json","./node_modules/@base-ui/react/navigation-menu/backdrop/package.json","./node_modules/@base-ui/react/navigation-menu/content/package.json","./node_modules/@base-ui/react/navigation-menu/icon/package.json","./node_modules/@base-ui/react/navigation-menu/item/package.json","./node_modules/@base-ui/react/navigation-menu/link/package.json","./node_modules/@base-ui/react/navigation-menu/list/package.json","./node_modules/@base-ui/react/navigation-menu/package.json","./node_modules/@base-ui/react/navigation-menu/popup/package.json","./node_modules/@base-ui/react/navigation-menu/portal/package.json","./node_modules/@base-ui/react/navigation-menu/positioner/package.json","./node_modules/@base-ui/react/navigation-menu/root/package.json","./node_modules/@base-ui/react/navigation-menu/trigger/package.json","./node_modules/@base-ui/react/navigation-menu/viewport/package.json","./node_modules/@base-ui/react/number-field/decrement/package.json","./node_modules/@base-ui/react/number-field/group/package.json","./node_modules/@base-ui/react/number-field/increment/package.json","./node_modules/@base-ui/react/number-field/input/package.json","./node_modules/@base-ui/react/number-field/package.json","./node_modules/@base-ui/react/number-field/root/package.json","./node_modules/@base-ui/react/number-field/scrub-area-cursor/package.json","./node_modules/@base-ui/react/number-field/scrub-area/package.json","./node_modules/@base-ui/react/number-field/utils/package.json","./node_modules/@base-ui/react/otp-field/input/package.json","./node_modules/@base-ui/react/otp-field/package.json","./node_modules/@base-ui/react/otp-field/root/package.json","./node_modules/@base-ui/react/otp-field/utils/package.json","./node_modules/@base-ui/react/popover/arrow/package.json","./node_modules/@base-ui/react/popover/backdrop/package.json","./node_modules/@base-ui/react/popover/close/package.json","./node_modules/@base-ui/react/popover/description/package.json","./node_modules/@base-ui/react/popover/package.json","./node_modules/@base-ui/react/popover/popup/package.json","./node_modules/@base-ui/react/popover/portal/package.json","./node_modules/@base-ui/react/popover/positioner/package.json","./node_modules/@base-ui/react/popover/root/package.json","./node_modules/@base-ui/react/popover/store/package.json","./node_modules/@base-ui/react/popover/title/package.json","./node_modules/@base-ui/react/popover/trigger/package.json","./node_modules/@base-ui/react/popover/viewport/package.json","./node_modules/@base-ui/react/preview-card/arrow/package.json","./node_modules/@base-ui/react/preview-card/backdrop/package.json","./node_modules/@base-ui/react/preview-card/package.json","./node_modules/@base-ui/react/preview-card/popup/package.json","./node_modules/@base-ui/react/preview-card/portal/package.json","./node_modules/@base-ui/react/preview-card/positioner/package.json","./node_modules/@base-ui/react/preview-card/root/package.json","./node_modules/@base-ui/react/preview-card/store/package.json","./node_modules/@base-ui/react/preview-card/trigger/package.json","./node_modules/@base-ui/react/preview-card/viewport/package.json","./node_modules/@base-ui/react/progress/indicator/package.json","./node_modules/@base-ui/react/progress/label/package.json","./node_modules/@base-ui/react/progress/package.json","./node_modules/@base-ui/react/progress/root/package.json","./node_modules/@base-ui/react/progress/track/package.json","./node_modules/@base-ui/react/progress/value/package.json","./node_modules/@base-ui/react/radio-group/package.json","./node_modules/@base-ui/react/radio/indicator/package.json","./node_modules/@base-ui/react/radio/package.json","./node_modules/@base-ui/react/radio/root/package.json","./node_modules/@base-ui/react/scroll-area/content/package.json","./node_modules/@base-ui/react/scroll-area/corner/package.json","./node_modules/@base-ui/react/scroll-area/package.json","./node_modules/@base-ui/react/scroll-area/root/package.json","./node_modules/@base-ui/react/scroll-area/scrollbar/package.json","./node_modules/@base-ui/react/scroll-area/thumb/package.json","./node_modules/@base-ui/react/scroll-area/viewport/package.json","./node_modules/@base-ui/react/select/arrow/package.json","./node_modules/@base-ui/react/select/backdrop/package.json","./node_modules/@base-ui/react/select/group-label/package.json","./node_modules/@base-ui/react/select/group/package.json","./node_modules/@base-ui/react/select/icon/package.json","./node_modules/@base-ui/react/select/item-indicator/package.json","./node_modules/@base-ui/react/select/item-text/package.json","./node_modules/@base-ui/react/select/item/package.json","./node_modules/@base-ui/react/select/label/package.json","./node_modules/@base-ui/react/select/list/package.json","./node_modules/@base-ui/react/select/package.json","./node_modules/@base-ui/react/select/popup/package.json","./node_modules/@base-ui/react/select/portal/package.json","./node_modules/@base-ui/react/select/positioner/package.json","./node_modules/@base-ui/react/select/root/package.json","./node_modules/@base-ui/react/select/scroll-down-arrow/package.json","./node_modules/@base-ui/react/select/scroll-up-arrow/package.json","./node_modules/@base-ui/react/select/separator/package.json","./node_modules/@base-ui/react/select/trigger/package.json","./node_modules/@base-ui/react/select/value/package.json","./node_modules/@base-ui/react/separator/package.json","./node_modules/@base-ui/react/slider/control/package.json","./node_modules/@base-ui/react/slider/indicator/package.json","./node_modules/@base-ui/react/slider/label/package.json","./node_modules/@base-ui/react/slider/package.json","./node_modules/@base-ui/react/slider/root/package.json","./node_modules/@base-ui/react/slider/thumb/package.json","./node_modules/@base-ui/react/slider/track/package.json","./node_modules/@base-ui/react/slider/value/package.json","./node_modules/@base-ui/react/switch/package.json","./node_modules/@base-ui/react/switch/root/package.json","./node_modules/@base-ui/react/switch/thumb/package.json","./node_modules/@base-ui/react/tabs/indicator/package.json","./node_modules/@base-ui/react/tabs/list/package.json","./node_modules/@base-ui/react/tabs/package.json","./node_modules/@base-ui/react/tabs/panel/package.json","./node_modules/@base-ui/react/tabs/root/package.json","./node_modules/@base-ui/react/tabs/tab/package.json","./node_modules/@base-ui/react/toast/action/package.json","./node_modules/@base-ui/react/toast/arrow/package.json","./node_modules/@base-ui/react/toast/close/package.json","./node_modules/@base-ui/react/toast/content/package.json","./node_modules/@base-ui/react/toast/description/package.json","./node_modules/@base-ui/react/toast/package.json","./node_modules/@base-ui/react/toast/portal/package.json","./node_modules/@base-ui/react/toast/positioner/package.json","./node_modules/@base-ui/react/toast/provider/package.json","./node_modules/@base-ui/react/toast/root/package.json","./node_modules/@base-ui/react/toast/title/package.json","./node_modules/@base-ui/react/toast/viewport/package.json","./node_modules/@base-ui/react/toggle-group/package.json","./node_modules/@base-ui/react/toggle/package.json","./node_modules/@base-ui/react/toolbar/button/package.json","./node_modules/@base-ui/react/toolbar/group/package.json","./node_modules/@base-ui/react/toolbar/input/package.json","./node_modules/@base-ui/react/toolbar/link/package.json","./node_modules/@base-ui/react/toolbar/package.json","./node_modules/@base-ui/react/toolbar/root/package.json","./node_modules/@base-ui/react/toolbar/separator/package.json","./node_modules/@base-ui/react/tooltip/arrow/package.json","./node_modules/@base-ui/react/tooltip/package.json","./node_modules/@base-ui/react/tooltip/popup/package.json","./node_modules/@base-ui/react/tooltip/portal/package.json","./node_modules/@base-ui/react/tooltip/positioner/package.json","./node_modules/@base-ui/react/tooltip/provider/package.json","./node_modules/@base-ui/react/tooltip/root/package.json","./node_modules/@base-ui/react/tooltip/store/package.json","./node_modules/@base-ui/react/tooltip/trigger/package.json","./node_modules/@base-ui/react/tooltip/viewport/package.json","./node_modules/@base-ui/react/types/package.json","./node_modules/@base-ui/react/use-render/package.json","./node_modules/@base-ui/react/utils/package.json","./node_modules/@base-ui/react/utils/popups/package.json","./node_modules/@base-ui/utils/shadowDom/package.json","./node_modules/@base-ui/utils/store/package.json","./node_modules/@base-ui/utils/useEnhancedClickHandler/package.json","./node_modules/@base-ui/utils/useTimeout/package.json","./node_modules/@date-fns/tz/package.json","./node_modules/@edge-runtime/vm/package.json","./node_modules/@floating-ui/core/dist/package.json","./node_modules/@floating-ui/dom/dist/package.json","./node_modules/@floating-ui/react-dom/dist/package.json","./node_modules/@floating-ui/utils/dist/package.json","./node_modules/@opentelemetry/api/package.json","./node_modules/@posthog/browser-common/dist/package.json","./node_modules/@posthog/browser-common/dist/types/package.json","./node_modules/@posthog/browser-common/dist/utils/package.json","./node_modules/@posthog/browser-common/feature-flags/package.json","./node_modules/@posthog/browser-common/utils/logger/package.json","./node_modules/@posthog/browser-common/utils/simple-event-emitter/package.json","./node_modules/@posthog/core/dist/error-tracking/coercers/package.json","./node_modules/@posthog/core/dist/error-tracking/package.json","./node_modules/@posthog/core/dist/error-tracking/parsers/package.json","./node_modules/@posthog/core/dist/logs/package.json","./node_modules/@posthog/core/dist/metrics/package.json","./node_modules/@posthog/core/dist/package.json","./node_modules/@posthog/core/dist/surveys/package.json","./node_modules/@posthog/core/dist/traces/package.json","./node_modules/@posthog/core/dist/utils/package.json","./node_modules/@posthog/core/dist/vendor/package.json","./node_modules/@posthog/types/dist/package.json","./node_modules/@reduxjs/toolkit/dist/package.json","./node_modules/@tauri-apps/api/core/package.json","./node_modules/@tauri-apps/plugin-dialog/dist-js/package.json","./node_modules/@tauri-apps/plugin-process/dist-js/package.json","./node_modules/@tauri-apps/plugin-updater/dist-js/package.json","./node_modules/@types/highlight.js/package.json","./node_modules/@types/highlight.js/private/package.json","./node_modules/@types/katex/dist/katex.min.css/package.json","./node_modules/@types/node/package.json","./node_modules/@types/posthog__browser-common/feature-flags/package.json","./node_modules/@types/posthog__browser-common/package.json","./node_modules/@types/react-dom/client/package.json","./node_modules/@types/react-dom/server/package.json","./node_modules/@types/react/jsx-runtime/package.json","./node_modules/@types/vite/client/package.json","./node_modules/@vitejs/devtools/package.json","./node_modules/@vitest/browser-playwright/package.json","./node_modules/@vitest/browser-preview/package.json","./node_modules/@vitest/browser-webdriverio/package.json","./node_modules/@vitest/coverage-istanbul/package.json","./node_modules/@vitest/coverage-v8/package.json","./node_modules/@vitest/mocker/dist/package.json","./node_modules/@vitest/ui/package.json","./node_modules/class-variance-authority/dist/package.json","./node_modules/cookie-es/dist/package.json","./node_modules/date-fns/package.json","./node_modules/deep-eql/package.json","./node_modules/esbuild/package.json","./node_modules/expect-type/dist/package.json","./node_modules/framer-motion/dist/package.json","./node_modules/happy-dom/package.json","./node_modules/hast/package.json","./node_modules/highlight.js/private/package.json","./node_modules/highlight.js/types/package.json","./node_modules/immer/dist/package.json","./node_modules/jsdom/package.json","./node_modules/katex/dist/katex.min.css/package.json","./node_modules/katex/types/package.json","./node_modules/less/package.json","./node_modules/lowlight/lib/package.json","./node_modules/lucide-react/dist/package.json","./node_modules/mdast-util-from-markdown/lib/package.json","./node_modules/mdast-util-gfm-footnote/lib/package.json","./node_modules/mdast-util-gfm-table/lib/package.json","./node_modules/mdast-util-gfm/lib/package.json","./node_modules/mdast-util-math/lib/package.json","./node_modules/mdast-util-to-hast/lib/handlers/package.json","./node_modules/mdast-util-to-hast/lib/package.json","./node_modules/mdast-util-to-markdown/lib/handle/package.json","./node_modules/mdast-util-to-markdown/lib/package.json","./node_modules/mdast/package.json","./node_modules/micromark-extension-gfm-footnote/lib/package.json","./node_modules/micromark-extension-gfm-strikethrough/lib/package.json","./node_modules/motion-dom/dist/package.json","./node_modules/motion-utils/dist/package.json","./node_modules/motion/dist/package.json","./node_modules/msw/package.json","./node_modules/posthog-js/dist/package.json","./node_modules/react-dom/client/package.json","./node_modules/react-dom/server/package.json","./node_modules/react-markdown/lib/package.json","./node_modules/react-router/dist/package.json","./node_modules/react-router/dist/production/lib/dom/package.json","./node_modules/react-router/dist/production/lib/dom/ssr/package.json","./node_modules/react-router/dist/production/lib/package.json","./node_modules/react-router/dist/production/lib/router/package.json","./node_modules/react-router/dist/production/lib/rsc/package.json","./node_modules/react-router/dist/production/lib/server-runtime/package.json","./node_modules/react-router/dist/production/lib/server-runtime/sessions/package.json","./node_modules/react-router/dist/production/lib/types/package.json","./node_modules/react-router/dist/production/package.json","./node_modules/react/jsx-runtime/package.json","./node_modules/recharts/types/animation/package.json","./node_modules/recharts/types/cartesian/package.json","./node_modules/recharts/types/chart/package.json","./node_modules/recharts/types/component/package.json","./node_modules/recharts/types/container/package.json","./node_modules/recharts/types/context/package.json","./node_modules/recharts/types/package.json","./node_modules/recharts/types/polar/package.json","./node_modules/recharts/types/shape/package.json","./node_modules/recharts/types/state/package.json","./node_modules/recharts/types/state/selectors/combiners/package.json","./node_modules/recharts/types/state/selectors/package.json","./node_modules/recharts/types/state/types/package.json","./node_modules/recharts/types/synchronisation/package.json","./node_modules/recharts/types/theme/package.json","./node_modules/recharts/types/util/package.json","./node_modules/recharts/types/util/payload/package.json","./node_modules/recharts/types/util/scale/package.json","./node_modules/recharts/types/util/stacks/package.json","./node_modules/recharts/types/zIndex/package.json","./node_modules/redux-thunk/dist/package.json","./node_modules/redux/dist/package.json","./node_modules/rehype-highlight/lib/package.json","./node_modules/rehype-katex/lib/package.json","./node_modules/remark-gfm/lib/package.json","./node_modules/remark-math/lib/package.json","./node_modules/remark-rehype/lib/package.json","./node_modules/reselect/dist/package.json","./node_modules/sass-embedded/package.json","./node_modules/sass/package.json","./node_modules/sonner/dist/package.json","./node_modules/stylus/package.json","./node_modules/sugarss/package.json","./node_modules/tailwind-merge/dist/package.json","./node_modules/tinybench/dist/package.json","./node_modules/trough/lib/package.json","./node_modules/tsx/package.json","./node_modules/unified/lib/package.json","./node_modules/unist/package.json","./node_modules/vfile-message/lib/package.json","./node_modules/vfile/lib/package.json","./node_modules/victory-vendor/d3-scale/package.json","./node_modules/victory-vendor/d3-shape/package.json","./node_modules/vite/client/package.json","./node_modules/vite/dist/node/chunks/package.json","./node_modules/vite/dist/node/package.json","./node_modules/vite/dist/package.json","./node_modules/vite/module-runner/package.json","./node_modules/vite/types/package.json","./node_modules/vitest/dist/chunks/package.json","./node_modules/vitest/dist/package.json","./node_modules/vitest/node_modules/@vitest/mocker/package.json","./node_modules/vitest/node_modules/chai/package.json","./node_modules/vitest/node_modules/expect-type/package.json","./node_modules/vitest/node_modules/tinybench/package.json","./node_modules/vitest/node_modules/vite/module-runner/package.json","./node_modules/vitest/node_modules/vite/package.json","./node_modules/yaml/package.json","./node_modules/zustand/esm/package.json"]}
 \ No newline at end of file
 diff --git a/frontend/vite.config.ts b/frontend/vite.config.ts
 index 360565c..6ff7756 100644

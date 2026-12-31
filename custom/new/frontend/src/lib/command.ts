@@ -97,11 +97,15 @@ export function pokeCommandFeed(s?: CommandState | null): void {
 }
 
 // ---- home screen style: the command-center HUD (trial, 2026-11-29) or the classic one -----------
-const HOME_KEY = 'jarvis-home-style';
-function readHome(): 'hud' | 'classic' {
-  try { return localStorage.getItem(HOME_KEY) === 'classic' ? 'classic' : 'hud'; } catch { return 'hud'; }
+// 2026-12-31 ("everything is clogged in the same place"): a third, simple one, which everybody starts with; chosen in
+// the menu behind "More" on the left.
+export type HomeStyle = 'simple' | 'hud' | 'classic';
+export const HOME_STYLES: [HomeStyle, string][] = [['simple', 'Simple'], ['hud', 'With all cards'], ['classic', 'Classic']];
+const HOME_KEY = 'jarvis-home-screen';
+function readHome(): HomeStyle {
+  try { return HOME_STYLES.find(([k]) => k === localStorage.getItem(HOME_KEY))?.[0] ?? 'simple'; } catch { return 'simple'; }
 }
-export const useHomeStyle = create<{ style: 'hud' | 'classic'; setStyle: (s: 'hud' | 'classic') => void }>((set) => ({
+export const useHomeStyle = create<{ style: HomeStyle; setStyle: (s: HomeStyle) => void }>((set) => ({
   style: readHome(),
   setStyle: (style) => { try { localStorage.setItem(HOME_KEY, style); } catch { /* private mode */ } set({ style }); },
 }));

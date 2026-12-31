@@ -8,7 +8,7 @@ import { useAppStore } from '../../lib/store';
 
 type QuickButton = { label: string; message: string };
 
-export function QuickButtons() {
+export function QuickButtons({ bare = false }: { bare?: boolean } = {}) {
   const [buttons, setButtons] = useState<QuickButton[]>([]);
   useEffect(() => {
     let alive = true;
@@ -24,7 +24,7 @@ export function QuickButtons() {
   }, []);
   if (!buttons.length) return null;
   return (
-    <div className="quick-buttons" aria-label="Your quick buttons">
+    <div className={bare ? 'contents' : 'quick-buttons'} aria-label="Your quick buttons">
       {buttons.map((b) => (
         <button type="button" key={b.label} className="quick-button" title={b.message}
           onClick={() => useAppStore.getState().requestResend(b.message, b.message)}>

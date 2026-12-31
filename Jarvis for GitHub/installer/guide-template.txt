@@ -11,10 +11,12 @@ START / OPEN
 
   Jarvis always opens on a new, empty chat. Your earlier chats are in the
   list on the left, grouped by day; click one to carry on with it.
-  The chat window is laid out like ChatGPT and Gemini: "New chat", search and your chats
-  on the left (Settings at the bottom, the other pages under "More"); the AI model's name
-  at the top (click it to change model); quick buttons under the message box on the home
-  screen ("Check my PC", "Brief me" and "Weather" ask straight away). Jarvis's blue reactor
+  Every thing has its own place: the bar on the left edge has Chat, Today (weather, calendar,
+  email, news, PC, what to do first), Memory, Apps, Skills and Settings. Beside it are your
+  chats, with "New chat" and search; the small button at its top hides them. The AI model's
+  name is at the top (click it to change model). Under the message box are a few suggestions,
+  and "More ideas" shows the rest. More > Home screen > "With all cards" puts the cards
+  round the message box again; light or dark is in Settings. Jarvis's blue reactor
   emblem sits beside each answer; while he works, his animated orb takes its place. Copy / read aloud are under the
   newest answer, and a round down-arrow jumps back to the latest message.
 
@@ -216,7 +218,7 @@ CTRL+SHIFT = THE VOICE POP-UP, ANYWHERE
   Microphone > allow desktop apps. Earphones with a mic help in noisy rooms.
 
 TALK IN THE CHAT WINDOW
-  Settings (left sidebar) > Speech > switch on "Speech-to-Text",
+  Settings (bottom left) > Speech > switch on "Speech-to-Text",
   "Text-to-Speech" and "Speak replies automatically". Then use the microphone
   button in the message box. The first spoken reply after installing can take
   a few minutes (the voice downloads once, about 1 GB). After that, to save memory,
