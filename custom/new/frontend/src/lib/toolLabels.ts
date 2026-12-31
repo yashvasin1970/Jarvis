@@ -69,7 +69,7 @@ const LABELS: Record<string, string> = {
   weekly_report: 'Making the weekly report',
   dev_project: 'Working on the project',
   dev_git: 'Checking the project history',
-  dev_terminal: 'Running a command',
+  dev_terminal: 'Working in his terminal',
   dev_database: 'Asking the database',
   dev_website: 'Opening the website',
   web_search: 'Searching the web',

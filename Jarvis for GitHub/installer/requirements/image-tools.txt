@@ -5,6 +5,7 @@ babel==2.18.0
 certifi==2026.10.23
 charset-normalizer==3.5.2
 colorama==0.4.6
+comtypes==1.5.0
 courlan==1.4.0
 dateparser==1.5.0
 defusedxml==0.7.1

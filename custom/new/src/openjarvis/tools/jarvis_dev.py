@@ -3,7 +3,7 @@ databases, website preview, documentation).
 
   dev_project    create a complete project / explain a folder or GitHub repo / find errors / run tests / write a README
   dev_git        save points, branches, history, what changed; push only after the user clicks
-  dev_terminal   run a command: harmless look-only ones at once, everything else after a click in a window
+  dev_terminal   Jarvis's own terminal window (jarvis_terminal.py): look-only commands at once, everything else after a click
   dev_database   ask a SQLite database or CSV file in plain words; it can only read
   dev_website    show a local website in the browser and list its errors
 
@@ -127,21 +127,26 @@ _asking = threading.Lock()
 
 def _approved(command: str, folder: Path, why: str, title: str = "Run this command?", button: str = "Run") -> bool:
     """The window on the PC; True only if the user clicks."""
+    return _asked(command, folder, why, title, button) == 0
+
+
+def _asked(command: str, folder: Path, why: str, title: str = "Run this command?", button: str = "Run", also: str = "", also_note: str = "") -> int:
+    """0 = the button was clicked, 4 = the second button *also*; anything else is a no."""
     with _asking:
         fd, name = tempfile.mkstemp(suffix=".json")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"title": title, "command": command, "folder": str(folder), "why": why, "button": button}, f)
+                json.dump({"title": title, "command": command, "folder": str(folder), "why": why, "button": button, "also": also, "also_note": also_note}, f)
             exe = ROOT / "python" / "cpython-3.12-windows-x86_64-none" / "pythonw.exe"
             r = subprocess.run([str(exe if exe.exists() else sys.executable), "-I", str(ROOT / "pc-tools" / "command_confirm.py"), name], timeout=150,
                                env=_env())
-            ok = r.returncode == 0
+            code = r.returncode
         except (OSError, subprocess.TimeoutExpired):
-            ok = False
+            code = 3
         finally:
             Path(name).unlink(missing_ok=True)
-    _log(f"{'approved' if ok else 'NOT approved'}: {command}")
-    return ok
+    _log(f"{'approved' if code == 0 else 'whole job approved' if code == 4 else 'NOT approved'}: {command}")
+    return code
 
 
 def _files(folder: Path, limit: int = 600) -> list[Path]:
@@ -574,10 +579,19 @@ class DevGitTool(BaseTool):
 
 
 # ---- terminal --------------------------------------------------------------------------------------
-LOOK_ONLY = re.compile(
-    r"^\s*(dir( /[a-z]+)*( [\w .\\-]+)?|tree( /f)?|ver|whoami|hostname|ipconfig|tasklist|systeminfo|where [\w.-]+|(python|py|node|npm|git|java|gcc|pip|cargo|"
-    r"rustc|go|dotnet|docker|uv|code|ffmpeg) (--version|-V|-v|-version|version)|(python -m )?pip (list|show [\w.-]+)|npm (ls|list)( --depth=0)?|git status( -sb?)?|git branch"
-    r"( -(a|r|v|vv))?|git log( --oneline)?( -\d+)?)\s*$", re.I)
+_terminal: Any = None
+
+
+def terminal() -> Any:
+    """Jarvis's own terminal; there is one."""
+    global _terminal
+    from openjarvis.tools.jarvis_terminal import Terminal
+
+    if _terminal is None:
+        home = _code_home()
+        home.mkdir(parents=True, exist_ok=True)
+        _terminal = Terminal(home.resolve(), _env, lambda t: SECRET_TEXT.sub("***", t))
+    return _terminal
 
 
 @ToolRegistry.register("dev_terminal")
@@ -589,32 +603,75 @@ class DevTerminalTool(BaseTool):
         return ToolSpec(
             name="dev_terminal",
             description=(
-                "TERMINAL WITH APPROVAL for developer work: run a command (npm install, pip install, a build, a script...) in a project folder. Look-only "
-                "commands run at once; for anything else a window on the PC shows the exact command and it runs only if the user clicks Run. Say in `why`, "
-                "in plain words, what it does. Prefer this over shell_exec for programming work."),
+                "YOUR OWN TERMINAL: a window of your own on the PC where you work with commands (Windows cmd): run and test programs, npm, pip, git, "
+                "builds, scripts. Use it for every job that needs commands, one command after the other: read what it printed, fix what went wrong, go on "
+                "until the job is done. It starts in Desktop\\Jarvis code and stays in the folder you cd to. A server or anything else that keeps running "
+                "goes on in the background while you run more. The PC itself asks the user when a command needs their OK, so just call it; don't ask first. "
+                "Prefer it over shell_exec. Programs can't ask questions here: use options like -y."),
             parameters={"type": "object", "properties": {
-                "command": {"type": "string"}, "folder": {"type": "string"}, "why": {"type": "string"}}, "required": ["command", "why"]},
+                "action": {"type": "string", "enum": ["run", "wait", "stop"],
+                           "description": "run = a command (normal); wait = see more of one that is still running; stop = end what is running"},
+                "command": {"type": "string", "description": "run: the exact command"},
+                "why": {"type": "string", "description": "run: what it does, in a few plain words for the user"},
+                "folder": {"type": "string", "description": "run: another folder to work in from now on (optional)"},
+                "seconds": {"type": "integer", "description": "how long to wait for it at most, 5-540 (default 100). For a server: 8"}},
+                "required": ["action"]},
             category="code", timeout_seconds=780.0,
         )
 
     def execute(self, **p: Any) -> ToolResult:
+        from openjarvis.tools import jarvis_terminal as jt
+
         def res(text: str, ok: bool = True) -> ToolResult:
             return ToolResult(tool_name="dev_terminal", content=text, success=ok)
-        cmd = str(p.get("command") or "").strip()
-        if not cmd or "\0" in cmd or len(cmd) > 4000:
-            return res("Which command?", False)
+        cmd, action = str(p.get("command") or "").strip(), str(p.get("action") or "run").lower()
+        term = terminal()
         try:
-            home = _code_home()
-            if not str(p.get("folder") or "").strip():
-                home.mkdir(parents=True, exist_ok=True)
-            folder = _folder(str(p["folder"])) if str(p.get("folder") or "").strip() else home
-        except (ValueError, PermissionError) as exc:
+            seconds = min(540, max(3, int(p.get("seconds") or 100)))
+        except (TypeError, ValueError):
+            seconds = 100
+        if action == "stop":
+            gone = term.stop("Stopped, as you asked.")
+            return res("Stopped: " + "; ".join(c.text[:80] for c in gone) if gone else "Nothing is running in the terminal.")
+        if action == "wait" or not cmd:
+            busy = term.running() or term.commands[-1:]
+            if not busy:
+                return res("Which command?", False)
+            busy[-1].over.wait(seconds)
+            return res("\n\n".join(term.report(c) for c in busy))
+        if "\0" in cmd or len(cmd) > 4000:
+            return res("That isn't a command I can run.", False)
+        try:
+            folder = _folder(str(p["folder"])) if str(p.get("folder") or "").strip() else term.folder if term.folder.is_dir() else _code_home()
+            where, rest = jt.split_cd(cmd)
+            if where:                                         # the folder stays for the next command
+                folder = _guard(Path(os.path.normpath(folder / where)))
+                if not folder.is_dir():
+                    raise ValueError(f"{folder} isn't a folder.")
+            else:
+                folder = _guard(folder)
+        except (ValueError, PermissionError, OSError) as exc:
             return res(str(exc), False)
-        if not LOOK_ONLY.match(cmd) and not _approved(cmd, folder, str(p.get("why") or "")):
-            return res("Not run: the user didn't click Run in the window on the PC. Don't try it another way; ask what they'd like instead.", False)
+        term.folder = folder
+        if where and not rest:
+            return res(f"Now in {folder}")
+        cmd = rest
+        if len(term.running()) >= jt.MOST:
+            return res("Too much is running in the terminal: stop something first (action \"stop\").", False)
+        if jt.needs_click(cmd, folder, term.allowed):
+            downloads = (_code_home() / "GitHub").resolve()   # other people's code: only one command at a time
+            whole = folder != downloads and downloads not in folder.parents and not jt.needs_click(cmd, folder, (str(folder), time.time() + 60))
+            said = _asked(cmd, folder, str(p.get("why") or ""), also="Allow this whole job" if whole else "",
+                          also_note="Whole job: for 30 minutes Jarvis may run commands, and programs he wrote, in this folder without asking. He still asks before anything that deletes, "
+                                    "installs, downloads or reaches outside it." if whole else "")
+            if said not in (0, 4):
+                return res("Not run: the user didn't click Run in the window on the PC. Don't try it another way; ask what they'd like instead.", False)
+            if said == 4 and whole:
+                term.allowed = (str(folder), time.time() + jt.ALLOW_SECONDS)
         _log(f"terminal in {folder}: {cmd}")
-        code, out = _run(cmd, folder, 600, shell=True)
-        return res(f"$ {cmd}\n(exit code {code})\n{SECRET_TEXT.sub('***', out)[-8000:]}", code == 0)
+        c = term.start(cmd)
+        c.over.wait(seconds)
+        return res(term.report(c), c.code in (0, None))
 
 
 # ---- databases -------------------------------------------------------------------------------------

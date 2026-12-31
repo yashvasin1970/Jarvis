@@ -36,7 +36,8 @@ The [full guide](Jarvis%20for%20GitHub/README.md) covers everyday use, Gmail and
 | Research | "Research electric scooters and write a report" |
 | Work on websites | "Find a 65 W charger under ₹2,000 on Amazon and put it in the cart" (in his own browser window) |
 | Developer mode | "Create a to-do app in Python" · "Explain this GitHub repository" · "Run the tests" |
-| Your screen | "What am I looking at?" · "Show me where the export button is" |
+| Your screen | "What am I looking at?" · "Show me where the export button is" · "Take over my screen and fill in this form" |
+| His own terminal | "Open your terminal and run the tests in my quiz project" (you see every command) |
 | Daily life | Weather, calendar, reminders, timers, morning briefing |
 | PC controls | "Volume to 30" · "Open Spotify" · "Check my PC" |
 
@@ -56,7 +57,11 @@ The [full guide](Jarvis%20for%20GitHub/README.md) covers everyday use, Gmail and
 - Your key, chats and memories stay on your PC. What you ask is sent to NVIDIA's AI to be answered.
 - In his own browser he asks before anything final, such as ordering, sending or signing up. He never types passwords, card
   numbers or one-time codes, and bank and payment sites are off limits.
-- Email is only ever saved as a draft. Terminal commands and sending code to GitHub wait for a click.
+- Email is only ever saved as a draft. Sending code to GitHub waits for a click.
+- In his own terminal, looking is free; the first other command of a job waits for your click, and so does each one that deletes,
+  installs, downloads or leaves the folder.
+- On your screen, Esc or the mouse stops him at once. Sending waits for your click on Yes; paying, buying, deleting and installing
+  are left to you.
 - When Jarvis writes a program for you, he runs it to test it. Small Python programs run in a locked box without internet.
   Tests of whole projects run as normal programs, so only use projects you trust.
 

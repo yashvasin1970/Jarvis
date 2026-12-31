@@ -6799,7 +6799,7 @@ index ccdf8e0..cf6ac7f 100644
  
  
 diff --git a/src/openjarvis/server/routes.py b/src/openjarvis/server/routes.py
-index 7ad27d4..738fc31 100644
+index 7ad27d4..882f36e 100644
 --- a/src/openjarvis/server/routes.py
 +++ b/src/openjarvis/server/routes.py
 @@ -5,6 +5,7 @@ from __future__ import annotations
@@ -6839,7 +6839,7 @@ index 7ad27d4..738fc31 100644
      # Inject memory context into messages before dispatching
      config = getattr(request.app.state, "config", None)
      memory_backend = getattr(request.app.state, "memory_backend", None)
-@@ -275,6 +298,87 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
+@@ -275,6 +298,93 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                  exc_info=True,
              )
  
@@ -6870,6 +6870,12 @@ index 7ad27d4..738fc31 100644
 +            _hint = _web.hint(_q) or ("use the web_task tool: do the whole job in your own browser" if _web.wanted(_q) else "")
 +        except Exception:  # noqa: BLE001
 +            logging.getLogger("openjarvis.server").warning("Browser job hint failed", exc_info=True)
++        try:                                 # his own terminal, or the user's screen (2026-12-31)
++            from openjarvis.tools import jarvis_terminal as _term
++
++            _hint = _hint or _term.hint(_q)
++        except Exception:  # noqa: BLE001
++            logging.getLogger("openjarvis.server").warning("Workplace hint failed", exc_info=True)
 +        if _hint:
 +            pass
 +        elif _re.search(r"\b(write|make|create|build|code|give me)\b.{0,40}\b(program|script|code|function)\b", _q, _re.I) \
@@ -6927,7 +6933,7 @@ index 7ad27d4..738fc31 100644
      if request_body.stream:
          # When the client passes `tools`, stream the model's raw
          # OpenAI-compat function-calling decision directly from the engine
-@@ -338,27 +442,43 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
+@@ -338,27 +448,43 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
      # ``engine.generate()``) both make blocking upstream calls; run them in a
      # worker thread so a slow/wedged non-streaming request can't stall the
      # event loop and every other concurrent request with it.
@@ -6992,7 +6998,7 @@ index 7ad27d4..738fc31 100644
  
      # Hand the completed exchange to the background memory service.
      _remember_exchange(
-@@ -389,6 +509,8 @@ def _record_completed_exchange(
+@@ -389,6 +515,8 @@ def _record_completed_exchange(
      source: str = "server.chat",
  ) -> None:
      """Publish or submit a completed exchange without blocking a reply."""
@@ -7001,7 +7007,7 @@ index 7ad27d4..738fc31 100644
      if not user_text:
          return
      try:
-@@ -449,11 +571,20 @@ def _engine_key_for_model(engine: Any, model: str) -> str | None:
+@@ -449,11 +577,20 @@ def _engine_key_for_model(engine: Any, model: str) -> str | None:
      return None
  
  
@@ -7023,7 +7029,7 @@ index 7ad27d4..738fc31 100644
  
  
  def _handle_direct(
-@@ -588,6 +719,37 @@ def _get_agent_model_lock(agent: Any) -> threading.Lock:
+@@ -588,6 +725,37 @@ def _get_agent_model_lock(agent: Any) -> threading.Lock:
          return lock
  
  
@@ -7061,7 +7067,7 @@ index 7ad27d4..738fc31 100644
  def _handle_agent(
      agent,
      model: str,
-@@ -596,9 +758,13 @@ def _handle_agent(
+@@ -596,9 +764,13 @@ def _handle_agent(
      *,
      trace_store=None,
      bus=None,
@@ -7075,7 +7081,7 @@ index 7ad27d4..738fc31 100644
      When *trace_store* is set, the agent run is wrapped in a
      ``TraceCollector`` (mirroring ``system/orchestrator.py``) so every
      completion records a ``Trace`` to ``traces.db``. Previously this endpoint
-@@ -623,9 +789,15 @@ def _handle_agent(
+@@ -623,9 +795,15 @@ def _handle_agent(
      # override/restore lines racing wouldn't be enough, since agent.run()
      # itself reads self._model throughout the call.
      with _get_agent_model_lock(agent):
@@ -7092,7 +7098,7 @@ index 7ad27d4..738fc31 100644
          try:
              if trace_store is not None:
                  from openjarvis.traces.collector import TraceCollector
-@@ -636,6 +808,8 @@ def _handle_agent(
+@@ -636,6 +814,8 @@ def _handle_agent(
                  result = agent.run(input_text, context=ctx)
          finally:
              agent._model = original_model
@@ -7101,7 +7107,7 @@ index 7ad27d4..738fc31 100644
  
      usage = UsageInfo(
          prompt_tokens=result.metadata.get("prompt_tokens", 0),
-@@ -707,16 +881,224 @@ async def _handle_agent_stream(
+@@ -707,16 +887,224 @@ async def _handle_agent_stream(
          )
          yield f"data: {first_chunk.model_dump_json()}\n\n"
  
@@ -7335,7 +7341,7 @@ index 7ad27d4..738fc31 100644
          except Exception as exc:
              logging.getLogger("openjarvis.server").error(
                  "Agent stream error: %s",
-@@ -729,7 +1111,8 @@ async def _handle_agent_stream(
+@@ -729,7 +1117,8 @@ async def _handle_agent_stream(
                  choices=[
                      StreamChoice(
                          delta=DeltaMessage(
@@ -7345,7 +7351,7 @@ index 7ad27d4..738fc31 100644
                          ),
                          finish_reason="stop",
                      )
-@@ -740,7 +1123,12 @@ async def _handle_agent_stream(
+@@ -740,7 +1129,12 @@ async def _handle_agent_stream(
              return
  
          content = _response_content(response)
@@ -7359,7 +7365,7 @@ index 7ad27d4..738fc31 100644
              content_chunk = ChatCompletionChunk(
                  id=chunk_id,
                  model=model,
-@@ -748,7 +1136,44 @@ async def _handle_agent_stream(
+@@ -748,7 +1142,44 @@ async def _handle_agent_stream(
              )
              yield f"data: {content_chunk.model_dump_json()}\n\n"
  
@@ -7405,7 +7411,7 @@ index 7ad27d4..738fc31 100644
  
          finish_chunk = ChatCompletionChunk(
              id=chunk_id,
-@@ -1122,7 +1547,8 @@ async def list_models(request: Request) -> ModelListResponse:
+@@ -1122,7 +1553,8 @@ async def list_models(request: Request) -> ModelListResponse:
      model_ids = [
          m
          for m in all_ids
@@ -7415,7 +7421,7 @@ index 7ad27d4..738fc31 100644
      ]
      if not model_ids:
          model_ids = await list_local_models()
-@@ -1132,6 +1558,13 @@ async def list_models(request: Request) -> ModelListResponse:
+@@ -1132,6 +1564,13 @@ async def list_models(request: Request) -> ModelListResponse:
      # the UI auto-select nomic-embed-text and fail every generation with 400.
      model_ids = [m for m in model_ids if not is_embed_only_model(m)]
  

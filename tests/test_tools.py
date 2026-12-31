@@ -15,6 +15,7 @@ from tests._kit import ready
 
 ready()
 from openjarvis.tools import jarvis_dev as dev  # noqa: E402
+from openjarvis.tools import jarvis_terminal  # noqa: E402
 
 WINDOWS = os.name == "nt"
 
@@ -99,6 +100,15 @@ class Git(Folder):
 
 @unittest.skipUnless(WINDOWS, "Windows only")
 class Terminal(Folder):
+    def setUp(self):
+        super().setUp()
+        term = jarvis_terminal.Terminal(self.dir, dev._env, window=False)          # no window, and nobody is really asked
+        self.addCleanup(term.stop)
+        for name, new in (("_terminal", term), ("_asked", lambda cmd, *a, **k: (self.asked.append(cmd), 0 if self.click else 3)[1])):
+            p = mock.patch.object(dev, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+
     def do(self, command):
         return dev.DevTerminalTool().execute(command=command, why="test", folder=str(self.dir))
 

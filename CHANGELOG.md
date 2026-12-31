@@ -2,6 +2,21 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.31] - 2026-12-31
+
+### Added
+- Jarvis can really use your screen: "take over my screen and fill in this form". He now reads the window in front the way a screen
+  reader does, with the name, state and exact place of every button and box, so he clicks what he means to click and no picture has
+  to leave the PC. He fills in boxes, picks from dropdowns, opens programs and pages, checks each step, and has the result checked
+  before he says it is done.
+- Before he sends, posts or submits something a window asks you, and only your own click on Yes counts. Paying, buying, deleting,
+  installing and signing up are left to you. Esc, the mouse or "stop" ends it at once; without a working stop he doesn't start.
+- His own terminal: a window that shows every command he runs and what it prints. It stays in its folder, a server can go on running
+  while he does more, and Stop ends everything. "Allow this whole job" saves you a click for every command in one folder.
+
+### Fixed
+- Looking at the screen works while NVIDIA's picture model is down: he then reads the words and buttons in the window.
+
 ## [2026.12.30.1] - 2026-12-30
 
 ### Added

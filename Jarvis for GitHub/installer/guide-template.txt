@@ -154,11 +154,17 @@ WHAT YOU CAN ASK
                        on your screen for about 12 seconds and Jarvis says what it is.
   Do it for me ....... "Take over my screen and set up a new ads campaign called ..." Jarvis
                        clicks and types for you and says each step out loud. Esc, moving the
-                       mouse, any key, or saying "stop" gives you control back at once. He stops
-                       before the final Send/Post/Publish/Pay/Buy/Delete click (that one is
-                       yours), never types passwords or card numbers, and won't work in command
-                       windows, the registry, Task Manager or security apps. Give every detail
-                       in the request; each step takes a few seconds.
+                       mouse, any key, or saying "stop" gives you control back at once. Before
+                       Send/Post/Submit a window asks you: only your own click on Yes lets him
+                       press it. Pay, Buy, Delete and Install are always yours. He never types
+                       passwords or card numbers, and won't work in command windows, the
+                       registry, Task Manager or security apps. Give every detail in the
+                       request; each step takes a few seconds.
+  His own terminal ... "Open your terminal and run the tests in my quiz project." A window of his
+                       own shows every command and what it prints. A window asks before the first
+                       command; "Allow this whole job" lets him work in that folder for 30 minutes.
+                       Deleting, installing and downloading always ask. Stop, or closing his
+                       window, ends what is running.
   Attach files ....... click the + in the chat box > "Attach pictures or files", drag files onto
                        the box, or paste a picture (Ctrl+V), then ask about it: "What's in this photo?" "Summarise this PDF."
                        Pictures, PDFs, Word, Excel, PowerPoint and text files work.
