@@ -2,6 +2,12 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2026.12.31.4] - 2026-12-31
+
+### Added
+- Go inside a planet of the 3D memory map: click it and you stand in the middle with its memories all around you. Drag to look in
+  every direction, scroll to zoom, click a memory to open it. "Go outside", Esc or zooming out brings you back.
+
 ## [2026.12.31.3] - 2026-12-31
 
 ### Added

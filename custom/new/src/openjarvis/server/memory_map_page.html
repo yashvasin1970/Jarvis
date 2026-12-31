@@ -86,7 +86,12 @@ label.f + input,label.f + select{width:100%}
 .empty{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;color:var(--muted);text-align:center;z-index:2}
 .help{position:fixed;right:14px;bottom:14px;color:var(--muted);font-size:12px;z-index:3;text-align:right;line-height:1.6}
 .help button{display:block;margin:0 0 8px auto}
+.help span{display:inline-block;background:#05080dd9;border-radius:8px;padding:2px 9px}
 .help button[hidden]{display:none}
+.inside{position:fixed;top:66px;left:50%;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:12px;padding:7px 8px 7px 15px;border-radius:12px;
+  background:var(--panel);border:1px solid var(--edge);backdrop-filter:blur(8px);white-space:nowrap}
+.inside[hidden]{display:none}
+.inside i{width:10px;height:10px;border-radius:50%}
 </style>
 </head>
 <body>
@@ -102,6 +107,7 @@ label.f + input,label.f + select{width:100%}
   <button class="main" id="addBtn">+ Remember something</button>
 </div>
 <div class="kinds" id="kinds"></div>
+<div class="inside" id="inside" hidden><i></i><span></span><button id="outBtn">Go outside</button></div>
 <div class="help"><button id="wholeBtn">Show the whole map</button><span id="helpText"></span></div>
 <div class="empty" id="empty"><div><b style="font-size:16px;color:var(--text)">Nothing here yet</b><br>Tell Jarvis about yourself, or press “+ Remember something”.</div></div>
 
@@ -133,18 +139,19 @@ const cv = $('map'), ctx = cv.getContext('2d');
 // The memory map in 3D (2026-12-31, "make the memory map as a 3D version"): You in the middle, a planet for each kind of
 // memory, the memories on its ground, and arcs between memories that belong together. Plain WebGL, no libraries. The phone
 // app takes this same block from here (jarvis-lite/build.py), so change it only here.
-// cv = the canvas for WebGL, ov = the canvas on top for names; o = {colors, names, light(), inset(), pick(id | null)}
+// cv = the canvas for WebGL, ov = the canvas on top for names; o = {colors, names, light(), inset(), pick(id | null), where(kind | null)}
+// 2026-12-31 (later): pressing a planet takes you inside it, with its memories all around you (home = the planet you are in).
 function Memory3D(cv, ov, o) {
   const gl = cv.getContext('webgl', { alpha: false, antialias: true }); if (!gl) return null;
-  const ctx = ov.getContext('2d'), FOV = 45 * Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ctx = ov.getContext('2d'), FOV = 45 * Math.PI / 180, room = () => (wide ? 84 : 92) * Math.PI / 180, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], sub = (a, b) => add(a, b, -1);
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = (a) => Math.sqrt(dot(a, a)), mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
   const unit = (a) => mul(a, 1 / (len(a) || 1)), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const mix = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
   let planets = [], pts = [], byId = new Map(), links = [], order = [], sig = '', sel = null, hits = null, hover = null, over = null;
   let raw = null, nCross = 0, raf = 0, last = 0, touched = performance.now() - 2000, tween = null, on = false, fitD = 300, wide = true, dirty = true;
-  const cam = { T: [0, 0, 0], yaw: .5, pitch: .42, d: 300, ox: 0, oy: 0 }, goal = { yaw: .5, pitch: .42, d: 300 };
-  let home = null;                                  // the planet the camera circles (null: You)
+  const cam = { T: [0, 0, 0], yaw: .5, pitch: .42, d: 300, fov: FOV, ox: 0, oy: 0 }, goal = { yaw: .5, pitch: .42, d: 300, fov: FOV };
+  let home = null, within = null, over_ = 1;        // the planet you are in or on the way into (null: outside, round You); the one around the eye right now
   let V = {};                                       // this frame's eye and directions
 
   // ---- the programs on the graphics chip
@@ -154,20 +161,25 @@ function Memory3D(cv, ov, o) {
     ball: [EYE + `attribute vec3 p,n,c; attribute vec2 s; uniform float H,side,least; varying vec3 vc; varying vec3 v;
       void main(){ float f=dot(n,normalize(E-p)); vec4 q=at(p); float px=max(2.*s.x*H/q.w,least); gl_PointSize=px+1.; vc=c; v=vec3(px,s.y,abs(f));
         gl_Position = side*f<0. || q.w<.5 ? vec4(2.,2.,2.,1.) : q; }`,
-      `precision highp float; varying vec3 vc,v; uniform vec3 bg; uniform float side,lit;
+      `precision highp float; varying vec3 vc,v; uniform vec3 bg; uniform float side,lit,inn;
       void main(){ vec2 d=(gl_PointCoord-.5)*2.; float r=length(d); if(r>1.) discard; float l=max(dot(vec3(d.x,-d.y,sqrt(1.-r*r)),vec3(-.45,.68,.58)),0.);
         vec3 c=vc*(.5+.6*l)+pow(l,20.)*.35*lit; float a=1.-smoothstep(1.-3./(v.x+2.),1.,r);
-        if(v.y<.5){ c=mix(c,bg,.72); a*=.7; } if(side<0.){ c=mix(c,bg,.45); a*=.45; } gl_FragColor=vec4(c,a*smoothstep(0.,.12,v.z)); }`],
-    globe: [EYE + `attribute vec2 a; uniform vec3 C,X,Y; uniform float Q; varying vec3 w; void main(){ w=C+(X*a.x+Y*a.y)*Q; gl_Position=at(w); }`,
-      `precision highp float; varying vec3 w; uniform vec3 E,C,L,col,bg; uniform float rad,seed,sun,faint,lit;
+        if(v.y<.5){ c=mix(c,bg,.72); a*=.7; } if(side<0. && inn<.5){ c=mix(c,bg,.45); a*=.45; } gl_FragColor=vec4(c,a*smoothstep(0.,.12,v.z)); }`],
+    globe: [EYE + `attribute vec2 a; uniform vec3 C,X,Y; uniform float Q,inn; varying vec3 w;
+      void main(){ if(inn>.5){ w=E-D+R*(a.x-O.x)/F.x+U*(a.y-O.y)/F.y; gl_Position=vec4(a,0.,1.); } else { w=C+(X*a.x+Y*a.y)*Q; gl_Position=at(w); } }`,
+      `precision highp float; varying vec3 w; uniform vec3 E,C,L,col,bg; uniform float rad,seed,sun,faint,lit,inn;
+      float rule(float x,float w){ return 1.-smoothstep(0.,w,abs(fract(x-.5)-.5)); }
       void main(){ vec3 d=normalize(w-E), k=E-C; float b=dot(k,d), m=dot(k,k)-b*b, h=rad*rad-m;
+        if(inn>.5){ vec3 N=normalize(k+d*(-b+sqrt(max(h,0.)))), q=N*3.1+seed; float land=sin(q.x*1.3+sin(q.y*1.7+seed)*1.4)*sin(q.y*1.5+sin(q.z*1.2)*1.6)+.45*sin(q.z*3.1+q.x*2.3)*sin(q.y*3.7);
+          float flat_=sqrt(max(1.-N.y*N.y,.0001)), g=max(rule(atan(N.x,N.z)*2.8648,.028/flat_)*smoothstep(.12,.4,flat_),rule(asin(clamp(N.y,-1.,1.))*2.8648,.028));
+          vec3 c=mix(bg,col,.1+.05*smoothstep(.05,.2,land)+.1*(N.y*.5+.5)+.13*g+.16*exp(-abs(N.y)*7.)); gl_FragColor=vec4(c,.9); return; }
         if(h<0.){ float g=(sqrt(m)-rad)/rad; gl_FragColor=vec4(mix(col,vec3(1.),sun*.4),pow(max(0.,1.-g/mix(.32,.95,sun)),3.)*mix(.42,.8,sun)*faint); return; }
         vec3 N=(k+d*(-b-sqrt(h)))/rad; float e=max(dot(N,-d),0.), l=max(dot(N,L),0.), rim=pow(1.-e,2.6);
         vec3 q=N*3.1+seed; float land=sin(q.x*1.3+sin(q.y*1.7+seed)*1.4)*sin(q.y*1.5+sin(q.z*1.2)*1.6)+.45*sin(q.z*3.1+q.x*2.3)*sin(q.y*3.7);
         land=smoothstep(.05,.2,land); vec3 c=mix(bg,col,(.09+.09*land)+.24*l)+col*rim*mix(-.1,.75,lit); if(sun>.5) c=mix(col,vec3(1.),.35+.5*e);
         gl_FragColor=vec4(c,mix(.9,1.,sun)*mix(.6,1.,faint)); }`],
-    line: [EYE + `attribute vec3 p,n,c; attribute float a; uniform float dot_; varying vec4 vc;
-      void main(){ gl_Position=at(p); gl_PointSize=dot_; float f=dot(n,normalize(E-p)); vc=vec4(c,a*(dot(n,n)>.1?smoothstep(-.05,.3,f):1.)); }`,
+    line: [EYE + `attribute vec3 p,n,c; attribute float a; uniform float dot_,inn; varying vec4 vc;
+      void main(){ gl_Position=at(p); gl_PointSize=dot_; float f=dot(n,normalize(E-p)); vc=vec4(c,a*(dot(n,n)>.1&&inn<.5?smoothstep(-.05,.3,f):1.)); }`,
       `precision highp float; varying vec4 vc; void main(){ gl_FragColor=vc; }`] };
   let P, buf;
   function setup() {
@@ -206,7 +218,7 @@ function Memory3D(cv, ov, o) {
     order = [...pts].sort((a, b) => b.s - a.s);
     links = ls.map((l) => ({ a: byId.get(l.a), b: byId.get(l.b), label: l.label || '' })).filter((l) => l.a && l.b && l.a !== l.b);
     if (sel) sel = byId.get(sel.id) || null; if (home) home = planets.find((p) => p.k === home.k) || null; hover = null;
-    fit(); if (first) { goal.d = fitD; cam.d = calm ? fitD : fitD * 1.9; } else if (home) cam.T = home.C; upload(); ask();
+    fit(); if (first) { goal.d = fitD; cam.d = calm ? fitD : fitD * 1.9; } else if (home) cam.T = home.C; if (home) goal.fov = Math.min(goal.fov, room()); upload(); ask();
   }
   function fit() { const w = cv.clientWidth || 1, h = cv.clientHeight || 1, f = 1 / Math.tan(FOV / 2); let x = 20, y = 20;
     for (const p of planets) { x = Math.max(x, Math.hypot(p.C[0], p.C[2]) + p.R); y = Math.max(y, Math.abs(p.C[1]) + p.R + 6); } fitD = Math.max((y * .9 + x * .4) * f * 1.1, x * f / (w / h)) * (wide ? 1 : 1.05) + x * .3; }
@@ -223,27 +235,31 @@ function Memory3D(cv, ov, o) {
 
   // ---- the camera
   function look() {
-    const w = cv.clientWidth, h = cv.clientHeight, cp = Math.cos(cam.pitch), D = [Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp], R = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], f = 1 / Math.tan(FOV / 2);
+    const w = cv.clientWidth, h = cv.clientHeight, cp = Math.cos(cam.pitch), D = [Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp], R = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], f = 1 / Math.tan(cam.fov / 2);
     V = { w, h, D, R, U: cross(D, R), E: add(cam.T, D, cam.d), F: [f * h / w, f], O: [cam.ox, cam.oy], px: f * h / 2 };
+    within = planets.find((p) => len(sub(V.E, p.C)) < p.R) || null;
   }
   const show = (p) => { const v = sub(p, V.E), z = -dot(v, V.D); if (z < .5) return null; return { x: (dot(v, V.R) * V.F[0] / z + V.O[0] + 1) * V.w / 2, y: (1 - dot(v, V.U) * V.F[1] / z - V.O[1]) * V.h / 2, z }; };
-  const front = (q) => dot(q.N, unit(sub(V.E, q.at)));
-  function planetAt(x, y) { const d = unit(add(add(mul(V.D, -1), V.R, (x / V.w * 2 - 1 - V.O[0]) / V.F[0]), V.U, (1 - y / V.h * 2 - V.O[1]) / V.F[1])); let best = null, bt = 1e9;
+  const size = (p) => (within === p ? clamp(p.R / 24, .42, 1) : 1);                // small planets: smaller balls when you stand inside
+  const front = (q) => within && q.p === within ? 1 : dot(q.N, unit(sub(V.E, q.at)));
+  function planetAt(x, y) { if (within) return within; const d = unit(add(add(mul(V.D, -1), V.R, (x / V.w * 2 - 1 - V.O[0]) / V.F[0]), V.U, (1 - y / V.h * 2 - V.O[1]) / V.F[1])); let best = null, bt = 1e9;
     for (const p of [...planets, { me: true, C: [0, 0, 0], R: 7 }]) { const k = sub(V.E, p.C), b = dot(k, d), h = p.R * p.R * (p.me ? 1.6 : 1.04) - dot(k, k) + b * b, t = -b - Math.sqrt(Math.max(0, h)); if (h > 0 && t > 0 && t < bt) { bt = t; best = p; } } return best; }
   function pointAt(x, y, reach) { const g = planetAt(x, y); if (!g || g.me) return null; let best = null, bd = 1e9;
-    for (let i = g.from; i < g.from + g.count; i++) { const q = pts[i]; if (front(q) < .05) continue; const s = show(q.at); if (!s) continue; const r = q.s * V.px / s.z; if (r < 2.6) continue; const d = Math.hypot(s.x - x, s.y - y) - r; if (d < reach && d < bd) { bd = d; best = q; } } return best; }
-  const nearest = () => (home ? home.R + 7 : 34);
-  function go(p, yaw, pitch, d) {                   // fly there: up a little, over, and down
-    const C = p ? p.C : [0, 0, 0], turn = ((yaw - cam.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI, far = len(sub(C, cam.T)); home = p; touched = performance.now();
-    goal.yaw = cam.yaw + turn; goal.pitch = pitch; goal.d = d; tween = { t: performance.now(), ms: calm ? 1 : clamp(550 + far * 5, 550, 1300), T0: cam.T, T1: C, y0: cam.yaw, p0: cam.pitch, d0: cam.d, up: Math.min(far * .8, 160) }; ask();
-  }
+    for (let i = g.from; i < g.from + g.count; i++) { const q = pts[i]; if (front(q) < .05) continue; const s = show(q.at); if (!s) continue; const r = q.s * size(q.p) * V.px / s.z; if (r < 2.6) continue; const d = Math.hypot(s.x - x, s.y - y) - r; if (d < reach && d < bd) { bd = d; best = q; } } return best; }
+  const go = (p, yaw, pitch, d, fov) => {           // fly there: towards a planet and through its ground, or back out of it
+    const C = p ? p.C : [0, 0, 0], turn = ((yaw - cam.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI, far = len(sub(C, cam.T)), was = home; home = p; over_ = 1; over = hover = null; dirty = true;
+    goal.yaw = cam.yaw + turn; goal.pitch = pitch; goal.d = d; goal.fov = fov; const ms = calm ? 1 : clamp(650 + far * 6, was === p ? 500 : 1100, 1700);
+    tween = { t: performance.now(), ms, T0: cam.T, T1: C, y0: cam.yaw, p0: cam.pitch, d0: cam.d, f0: cam.fov, way: p && was && was !== p ? 0 : p ? 1 : -1, up: p && was && was !== p ? far * .5 : 0 }; touched = tween.t + ms; if (was !== p && o.where) o.where(p ? p.k : null); ask();
+  };
   function select(id) { const q = id == null ? null : byId.get(id) || null; if (q === sel) return; sel = q; hover = null;
+    if (q && q.me && home) whole();
     if (q && !q.me) { q.near = new Set([q.id]); links.forEach((l) => { if (l.a === q) q.near.add(l.b.id); if (l.b === q) q.near.add(l.a.id); });
-      go(q.p, Math.atan2(q.N[0], q.N[2]), clamp(Math.asin(q.N[1]), -1.35, 1.35), Math.min(home === q.p ? cam.d : 1e9, q.p.R + Math.max(36, q.p.R * 1.25) * (wide ? 1 : 1.3))); }
+      go(q.p, Math.atan2(-q.N[0], -q.N[2]), clamp(-Math.asin(q.N[1]), -1.5, 1.5), .01, Math.min(.98, home === q.p ? goal.fov : 9)); }
     dirty = true; ask(); }
-  function zoom(f, x, y) { tween = null; touched = performance.now(); const p = x == null ? null : planetAt(x, y);
-    if (f < 1 && p && !p.me && home !== p && goal.d < fitD * .8) return go(p, cam.yaw, cam.pitch, p.R * 3.4);
-    goal.d = clamp(goal.d * f, nearest(), fitD * 1.6); if (f > 1 && home && goal.d > home.R * 6 + 40) return go(null, cam.yaw, clamp(cam.pitch, -.5, .5), Math.max(goal.d, fitD * .75)); ask(); }
+  function zoom(f, x, y) { if (tween) return; touched = performance.now();
+    if (home) { over_ = f < 1 ? 1 : goal.fov >= room() ? over_ * f : 1; if (over_ > 1.7 && !sel) return whole(); goal.fov = clamp(goal.fov * f, .35, room()); return ask(); }    // zoom out past the end: you are outside again
+    const p = x == null ? null : planetAt(x, y); if (f < 1 && p && !p.me && goal.d < fitD * .62) return planet(p.k);
+    goal.d = clamp(goal.d * f, 34, fitD * 1.6); ask(); }
 
   // ---- drawing
   function use(k, b, parts, stride) { const p = P[k]; gl.useProgram(p.g); for (const n of ['E', 'R', 'U', 'D']) if (p.u[n]) gl.uniform3fv(p.u[n], V[n]); gl.uniform2fv(p.u.F, V.F); gl.uniform2fv(p.u.O, V.O);
@@ -254,23 +270,23 @@ function Memory3D(cv, ov, o) {
     if (dirty) upload();
     const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1); if (!w || !h) return;
     for (const c of [cv, ov]) if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-    if (tween) { const t = Math.min(1, (now - tween.t) / tween.ms), e = t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; cam.T = tween.T0.map((v, i) => mix(v, tween.T1[i], e)); cam.yaw = mix(tween.y0, goal.yaw, e); cam.pitch = mix(tween.p0, goal.pitch, e);
-      cam.d = Math.exp(mix(Math.log(tween.d0), Math.log(goal.d), e)) + Math.sin(Math.PI * e) * tween.up; if (t >= 1) tween = null; more = true; }
-    else { const idle = now - touched; if (!calm && !home && !sel && !hits && idle > 1500 && idle < 60000) { goal.yaw += dt * .00007; more = true; }
-      const k = calm ? 1 : 1 - Math.exp(-dt / 90); for (const n of ['yaw', 'pitch', 'd']) { const v = goal[n] - cam[n]; if (Math.abs(v) > (n === 'd' ? .02 : .0002)) { cam[n] += v * k; more = true; } else cam[n] = goal[n]; } }
+    if (tween) { const t = Math.min(1, (now - tween.t) / tween.ms), e = t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; const c = clamp(tween.way > 0 ? t * 1.7 : tween.way < 0 ? (t - .36) / .64 : t, 0, 1), m = c < .5 ? 4 * c * c * c : 1 - (-2 * c + 2) ** 3 / 2; cam.T = tween.T0.map((v, i) => mix(v, tween.T1[i], m)); cam.yaw = mix(tween.y0, goal.yaw, e); cam.pitch = mix(tween.p0, goal.pitch, e);
+      cam.d = mix(Math.sqrt(tween.d0), Math.sqrt(goal.d), e) ** 2 + Math.sin(Math.PI * e) * tween.up; cam.fov = mix(tween.f0, goal.fov, tween.way < 0 ? Math.min(1, e * 1.6) : e); if (t >= 1) { tween = null; cam.d = goal.d; } more = true; }
+    else { const idle = now - touched; if (!calm && !sel && !hits && idle > (home ? 3500 : 1500) && idle < 60000) { goal.yaw += dt * .00007; more = true; }
+      const k = calm ? 1 : 1 - Math.exp(-dt / 90); for (const n of ['yaw', 'pitch', 'd', 'fov']) { const v = goal[n] - cam[n]; if (Math.abs(v) > (n === 'd' ? .02 : .0002)) { cam[n] += v * k; more = true; } else cam[n] = goal[n]; } }
     const ins = o.inset ? o.inset() : {}, ox = -(ins.right || 0) / w, oy = (ins.bottom || 0) / h; for (const [n, v] of [['ox', ox], ['oy', oy]]) if (Math.abs(cam[n] - v) > .002) { cam[n] += (v - cam[n]) * (calm ? 1 : 1 - Math.exp(-dt / 120)); more = true; }
-    look(); const light = o.light && o.light(), bg = light ? [.87, .92, .98] : [.016, .027, .055], lit = light ? 0 : 1;
+    look(); V.top = ins.top || 0; const light = o.light && o.light(), bg = light ? [.87, .92, .98] : [.016, .027, .055], lit = light ? 0 : 1;
     gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(...bg, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!light) { const u = use('line', buf.star, LINE, 10); gl.uniform1f(u.dot_, 1.6 * dpr); gl.drawArrays(gl.POINTS, 0, 700); }
-    if (!sel && !hits) { use('line', buf.line, LINE, 10); gl.drawArrays(gl.LINES, 0, nCross); }
+    if (!light) { const u = use('line', buf.star, LINE, 10); gl.uniform1f(u.inn, 0); gl.uniform1f(u.dot_, 1.6 * dpr); gl.drawArrays(gl.POINTS, 0, 700); }
+    if (!sel && !hits) { gl.uniform1f(use('line', buf.line, LINE, 10).inn, 0); gl.drawArrays(gl.LINES, 0, nCross); }
     const L = unit(add(add(mul(V.D, .75), V.R, -.55), V.U, .65)), all = [...planets, { me: true, C: [0, 0, 0], R: 6, col: light ? [.1, .5, .85] : [.45, .8, 1], seed: 0 }].map((p) => ({ p, z: len(sub(p.C, V.E)) })).sort((a, b) => b.z - a.z);
     for (const { p, z } of all) {
-      const ball = (side) => { const u = use('ball', buf.ball, BALL, 11); gl.uniform1f(u.H, V.px * dpr); gl.uniform1f(u.side, side); gl.uniform1f(u.least, 1.7 * dpr); gl.uniform1f(u.lit, lit); gl.uniform3fv(u.bg, bg); gl.drawArrays(gl.POINTS, p.from, p.count); };
-      if (dot(sub(p.C, V.E), V.D) > p.R) continue; if (!p.me) ball(-1);
+      const ball = (side) => { const u = use('ball', buf.ball, BALL, 11); gl.uniform1f(u.H, V.px * dpr * size(p)); gl.uniform1f(u.inn, p === within ? 1 : 0); gl.uniform1f(u.side, side); gl.uniform1f(u.least, 1.7 * dpr); gl.uniform1f(u.lit, lit); gl.uniform3fv(u.bg, bg); gl.drawArrays(gl.POINTS, p.from, p.count); };
+      const inn = p === within ? 1 : 0; if (dot(sub(p.C, V.E), V.D) > p.R) continue; if (!p.me && !inn) ball(-1);
       const u = use('globe', buf.quad, [['a', 2]], 2), k = unit(sub(V.E, p.C)), X = unit(cross(Math.abs(k[1]) > .98 ? [1, 0, 0] : [0, 1, 0], k));
-      gl.uniform3fv(u.C, p.C); gl.uniform3fv(u.X, X); gl.uniform3fv(u.Y, cross(k, X)); gl.uniform1f(u.Q, p.R * (p.me ? 2.1 : 1.42) * Math.min(4, z / Math.sqrt(Math.max(.01, z * z - p.R * p.R)))); gl.uniform1f(u.rad, p.R); gl.uniform3fv(u.L, L); gl.uniform3fv(u.col, p.col); gl.uniform3fv(u.bg, bg); gl.uniform1f(u.seed, p.seed); gl.uniform1f(u.sun, p.me ? 1 : 0); gl.uniform1f(u.lit, lit);
+      gl.uniform3fv(u.C, p.C); gl.uniform3fv(u.X, X); gl.uniform3fv(u.Y, cross(k, X)); gl.uniform1f(u.Q, p.R * (p.me ? 2.1 : 1.42) * Math.min(4, z / Math.sqrt(Math.max(.01, z * z - p.R * p.R)))); gl.uniform1f(u.rad, p.R); gl.uniform3fv(u.L, L); gl.uniform3fv(u.col, p.col); gl.uniform3fv(u.bg, bg); gl.uniform1f(u.seed, p.seed); gl.uniform1f(u.sun, p.me ? 1 : 0); gl.uniform1f(u.lit, lit); gl.uniform1f(u.inn, inn);
       gl.uniform1f(u.faint, (home && p !== home) || (over && p !== over && !home) ? .55 : 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      if (!p.me) { ball(1); if (p.lc && !sel && !hits) { use('line', buf.line, LINE, 10); gl.drawArrays(gl.LINES, p.lf, p.lc); } }
+      if (!p.me) { ball(inn ? -1 : 1); if (p.lc && !sel && !hits) { const l = use('line', buf.line, LINE, 10); gl.uniform1f(l.inn, inn); gl.drawArrays(gl.LINES, p.lf, p.lc); } }
     }
     names(dpr, light, now); if (sel && !calm && now - touched < 30000) more = true;
     if (more) ask();
@@ -282,38 +298,40 @@ function Memory3D(cv, ov, o) {
       for (const l of mine) { const other = l.a === sel ? l.b : l.a, line = l.a === sel ? l : { a: l.b, b: l.a }; c.beginPath(); let pen = false; for (let i = 0; i <= 24; i++) { const s = show(curve(line, i / 24)); if (!s) { pen = false; continue; } pen ? c.lineTo(s.x, s.y) : c.moveTo(s.x, s.y); pen = true; }
         c.strokeStyle = other.p.css; c.globalAlpha = .85; c.lineWidth = 1.8; c.stroke(); if (!calm) { const s = show(curve(line, (now / 1900 + other.id * .37) % 1)); if (s) { c.fillStyle = ink; c.beginPath(); c.arc(s.x, s.y, 2.6, 0, 7); c.fill(); } } c.globalAlpha = 1; } }
     const used = [], put = (t, x, y, size, col, weight = 500, must) => { c.font = `${weight} ${size}px ${face}`; const w = c.measureText(t).width, b = [x - w / 2 - 4, y - size * .7, x + w / 2 + 4, y + size * .7]; if (must) { const dx = Math.max(6 - b[0], Math.min(0, V.w - 6 - b[2])); b[0] += dx; b[2] += dx; x += dx; }
-      if (b[2] < 0 || b[0] > V.w || b[3] < 0 || b[1] > V.h || used.some((u) => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1])) return false; used.push(b); c.lineWidth = 3.5; c.strokeStyle = halo; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y); return true; };
+      if ((!must && b[1] < V.top) || b[2] < 0 || b[0] > V.w || b[3] < 0 || b[1] > V.h || used.some((u) => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1])) return false; used.push(b); c.lineWidth = 3.5; c.strokeStyle = halo; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y); return true; };
     const short = (t) => (t.length > 30 ? t.slice(0, 29) + '…' : t);
-    for (const q of [sel, hover]) if (q && !q.me && front(q) > 0) { const s = show(q.at); if (!s) continue; const r = q.s * (q === sel ? 1.5 : 1) * V.px / s.z; c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.arc(s.x, s.y, r + 4, 0, 7); c.stroke(); put(q.n.title.slice(0, 60), s.x, s.y - r - 15, 14, ink, 600, true); }
+    for (const q of [sel, hover]) if (q && !q.me && front(q) > 0) { const s = show(q.at); if (!s) continue; const r = q.s * size(q.p) * (q === sel ? 1.5 : 1) * V.px / s.z; c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.arc(s.x, s.y, r + 4, 0, 7); c.stroke(); put(q.n.title.slice(0, 60), s.x, s.y - r - 15, 14, ink, 600, true); }
     const zone = planets.map((p) => ({ p, s: show(p.C) })).filter((x) => x.s).sort((a, b) => a.s.z - b.s.z);
     const behind = (x, y, z, own) => zone.some((q) => q.p !== own && q.s.z < z && Math.hypot(q.s.x - x, q.s.y - y) < q.p.R * V.px / q.s.z);
-    for (const { p, s } of zone) { const r = p.R * V.px / s.z, y = s.y - r * 1.03 - 13; if (r > V.h * .75 || (home && home !== p) || (sel && home === p) || (home !== p && behind(s.x, y, s.z, p))) continue; put(`${o.names[p.k] || p.k}  ${p.count}`, s.x, home === p ? Math.max(y, 90) : y, over === p ? 16 : 14.5, light ? ink : p.css, 600, true); }
-    if (!home) { const s = show([0, 0, 0]); const y = s ? s.y + 6 * V.px / s.z + 13 : 0; if (s && !behind(s.x, s.y, s.z) && !behind(s.x, y, s.z)) put('You', s.x, y, 13, ink, 600); }
-    let n = 0; for (const q of order) { if (n > 60) break; if (q === sel || q === hover) continue; if (home && q.p !== home && !(sel && !sel.me && sel.near.has(q.id))) continue; const listed = sel && !sel.me ? sel.near.has(q.id) : !!hits && hits.has(q.id); if (!listed && (hits || sel || !home)) continue; if (front(q) < .25) continue; const s = show(q.at); if (!s) continue;
-      const r = q.s * V.px / s.z; if (r < (listed ? 2 : q.s > .9 ? 4 : 6.5)) continue; if (put(short(q.n.title), s.x, s.y + r + 10, 12, ink)) n++; }
+    for (const { p, s } of zone) { const r = p.R * V.px / s.z, y = s.y - r * 1.03 - 13; if (r > V.h * .75 || home || within || behind(s.x, y, s.z, p)) continue; put(`${o.names[p.k] || p.k}  ${p.count}`, s.x, y, over === p ? 16 : 14.5, light ? ink : p.css, 600, true); }
+    if (!home && !within) { const s = show([0, 0, 0]); const y = s ? s.y + 6 * V.px / s.z + 13 : 0; if (s && !behind(s.x, s.y, s.z) && !behind(s.x, y, s.z)) put('You', s.x, y, 13, ink, 600); }
+    let n = 0; for (const q of order) { if (n > 60) break; if (q === sel || q === hover) continue; if (home && q.p !== home && !(sel && !sel.me && sel.near.has(q.id))) continue; const listed = sel && !sel.me ? sel.near.has(q.id) : !!hits && hits.has(q.id); if (!listed && (hits || sel || !home)) continue; if (home && !within && q.p === home) continue; if (front(q) < .25) continue; const s = show(q.at); if (!s) continue;
+      const r = q.s * size(q.p) * V.px / s.z; if (r < (listed || within ? 2 : q.s > .9 ? 4 : 6.5)) continue; if (put(short(q.n.title), s.x, s.y + r + 10, 12, ink)) n++; }
   }
   function ask() { if (!raf && on) raf = requestAnimationFrame(draw); }
 
   // ---- fingers and mouse
   const down = new Map(); let tap = null, was = null;
   const xy = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  cv.addEventListener('pointerdown', (e) => { if (e.button > 0) return; try { cv.setPointerCapture(e.pointerId); } catch {} if (tween) { goal.yaw = cam.yaw; goal.pitch = cam.pitch; goal.d = cam.d; cam.T = tween.T1; tween = null; } down.set(e.pointerId, xy(e)); tap = down.size === 1 ? { ...xy(e), t: Date.now(), moved: 0 } : null; touched = performance.now(); });
+  cv.addEventListener('pointerdown', (e) => { if (e.button > 0) return; try { cv.setPointerCapture(e.pointerId); } catch {} down.set(e.pointerId, xy(e)); tap = down.size === 1 && !tween ? { ...xy(e), t: Date.now(), moved: 0 } : null; touched = performance.now(); });
   cv.addEventListener('pointermove', (e) => { const p = xy(e), old = down.get(e.pointerId);
-    if (!old) { if (e.pointerType !== 'mouse' || !V.E) return; const q = pointAt(p.x, p.y, 6), g = planetAt(p.x, p.y), pl = g && !g.me ? g : null; cv.style.cursor = q || (g && g !== home) ? 'pointer' : 'grab'; if (q !== hover || pl !== over) { hover = q; over = pl; dirty = true; ask(); } return; }
+    if (!old) { if (e.pointerType !== 'mouse' || !V.E || tween) return; if (home) touched = performance.now(); const q = pointAt(p.x, p.y, 6), g = planetAt(p.x, p.y), pl = g && !g.me ? g : null; cv.style.cursor = q || (g && g !== within) ? 'pointer' : 'grab'; if (q !== hover || pl !== over) { hover = q; over = pl; dirty = true; ask(); } return; }
     touched = performance.now(); let dx = p.x - old.x, dy = p.y - old.y;
     if (down.size === 2) { const [a, b] = [...down.values()], o1 = a === old ? b : a, d0 = Math.hypot(old.x - o1.x, old.y - o1.y), d1 = Math.hypot(p.x - o1.x, p.y - o1.y); if (d0 > 4 && d1 > 4) zoom(d0 / d1, (p.x + o1.x) / 2, (p.y + o1.y) / 2); dx /= 2; dy /= 2; }
-    if (tap) tap.moved += Math.abs(dx) + Math.abs(dy); if (!tween) { const k = Math.min(.0062, home ? (cam.d - home.R) / (home.R * V.px) * 1.1 : 1); goal.yaw -= dx * k; goal.pitch = clamp(goal.pitch + dy * k, -1.4, 1.4); } down.set(e.pointerId, p); ask(); });
+    if (tap) tap.moved += Math.abs(dx) + Math.abs(dy); if (!tween) { const k = home ? -1.15 / V.px : .0062; goal.yaw -= dx * k; goal.pitch = clamp(goal.pitch + dy * k, -1.5, 1.5); } down.set(e.pointerId, p); ask(); });
   const up = (e) => { if (!down.delete(e.pointerId)) return; const t = tap; tap = null; if (e.type !== 'pointerup' || !t || down.size || t.moved > 9 || Date.now() - t.t > 600) return;
     const twice = was && Date.now() - was.t < 330 && Math.hypot(was.x - t.x, was.y - t.y) < 26; was = { x: t.x, y: t.y, t: Date.now() }; const q = pointAt(t.x, t.y, e.pointerType === 'mouse' ? 6 : 16), g = planetAt(t.x, t.y);
-    if (q) return o.pick(q.id); if (sel) o.pick(null); if (g && g.me) return home ? null : o.pick('me'); if (g && g !== home) return planet(g.k); if (g && twice) return zoom(.5); if (!g && twice) return whole(); };
+    if (q) return o.pick(q.id); if (sel) o.pick(null); if (g && g.me) return home ? null : o.pick('me'); if (g && g !== home) return planet(g.k); if (g && twice) return zoom(goal.fov < room() * .7 ? 9 : .5); if (!g && twice) return whole(); };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { e.preventDefault(); if (tween) return; const p = xy(e); zoom(Math.exp(clamp(e.deltaY, -240, 240) / 700), p.x, p.y); }, { passive: false });
   new ResizeObserver(() => { if (!sig || !cv.clientWidth) return; if ((cv.clientWidth >= cv.clientHeight) !== wide) { data(...raw); if (!home) goal.d = fitD; return; } const far = goal.d / fitD; fit(); if (!home) goal.d = clamp(far, .2, 1.6) * fitD; ask(); }).observe(cv);
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', ask);
-  function planet(k) { const p = planets.find((x) => x.k === k); if (p) go(p, cam.yaw, clamp(cam.pitch, -.4, .4), p.R * (cv.clientWidth < cv.clientHeight ? 4.7 : 3.1) + 4); }
-  function whole() { go(null, cam.yaw, .42, fitD); }
-  return { data, select, planet, whole, hits(s) { if (s === hits || (s && hits && s.size === hits.size && [...s].every((x) => hits.has(x)))) return; hits = s; dirty = true; touched = performance.now(); ask(); },
-    run(v) { on = v; if (v) { last = 0; ask(); } else { cancelAnimationFrame(raf); raf = 0; } }, state: () => ({ home: home && home.k, d: cam.d, fitD, sel: sel && sel.id, moving: !!raf, at: (id) => show(byId.get(id).at), planets: planets.map((p) => ({ k: p.k, R: p.R, ...show(p.C) })) }) };
+  function planet(k) { const p = planets.find((x) => x.k === k); if (p) go(p, cam.yaw, 0, .01, room()); }          // in through the ground, to the middle
+  function whole() { go(null, cam.yaw, .42, fitD, FOV); }
+  return { data, select, planet, whole, inside: () => (home ? home.k : null),
+    look() { return { yaw: goal.yaw, pitch: goal.pitch, busy: !!tween || down.size > 0 }; }, turn(yaw, pitch) { if (tween) return; goal.yaw = yaw; goal.pitch = clamp(pitch, -1.5, 1.5); touched = performance.now(); ask(); },
+    hits(s) { if (s === hits || (s && hits && s.size === hits.size && [...s].every((x) => hits.has(x)))) return; hits = s; dirty = true; touched = performance.now(); ask(); },
+    run(v) { on = v; if (v) { last = 0; ask(); } else { cancelAnimationFrame(raf); raf = 0; } }, state: () => ({ home: home && home.k, within: within && within.k, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, d: cam.d, fitD, sel: sel && sel.id, moving: !!raf, at: (id) => show(byId.get(id).at), planets: planets.map((p) => ({ k: p.k, R: p.R, ...show(p.C) })) }) };
 }
 /*END MAP3D*/
 
@@ -445,18 +463,24 @@ function frame(t) { looping = mode === 'flat'; if (!looping) return; for (let i 
 // ---------------- 3D or flat
 let looping = false, mode = 'flat';
 const m3 = Memory3D($('globe'), $('names'), { colors: COLORS, get names() { return KINDS; },
-  inset: () => ({ right: $('panel').classList.contains('open') && innerWidth > 760 ? 354 : 0 }),
+  inset: () => ({ top: 58, right: $('panel').classList.contains('open') && innerWidth > 760 ? 354 : 0 }),
+  where: () => whereAmI(),
   pick(id) { $('found').hidden = true; const n = id === 'me' ? nodes.find((x) => x.kind === 'me') : byId.get(id); n ? openPanel(n) : closePanel(); } });
+function whereAmI() {                                // inside a planet or outside, and what the mouse does there
+  const in3d = mode === '3d', k = in3d ? m3.inside() : null, box = $('inside'); box.hidden = !k; $('wholeBtn').hidden = !in3d || !!k;
+  if (k) { box.querySelector('i').style.background = COLORS[k]; box.querySelector('span').textContent = `You are inside ${KINDS[k]}, ${nodes.filter((n) => n.kind === k).length} memories`; }
+  $('helpText').textContent = k ? 'Drag to look around · scroll to zoom · click a memory' : in3d ? 'Drag to turn · scroll to zoom · click a planet to go inside' : 'Click a memory to see it · drag to move · scroll to zoom';
+}
 function setMode(m) {
   mode = m3 && m !== 'flat' ? '3d' : 'flat'; const in3d = mode === '3d';
-  $('globe').hidden = $('names').hidden = !in3d; $('map').hidden = in3d; $('wholeBtn').hidden = !in3d; $('switch').hidden = !m3;
+  $('globe').hidden = $('names').hidden = !in3d; $('map').hidden = in3d; $('switch').hidden = !m3;
   $('to3d').setAttribute('aria-pressed', in3d); $('toFlat').setAttribute('aria-pressed', !in3d);
-  $('helpText').textContent = in3d ? 'Drag to turn · scroll to zoom · click a planet, then a memory' : 'Click a memory to see it · drag to move · scroll to zoom';
+  whereAmI();
   if (m3) m3.run(in3d); if (!in3d && !looping) { looping = true; requestAnimationFrame(frame); } if (nodes.length) paintKinds();
 }
 $('to3d').onclick = () => { localStorage.setItem('memory-map-view', '3d'); setMode('3d'); };
 $('toFlat').onclick = () => { localStorage.setItem('memory-map-view', 'flat'); setMode('flat'); };
-$('wholeBtn').onclick = () => { closePanel(); m3.whole(); };
+$('wholeBtn').onclick = $('outBtn').onclick = () => { closePanel(); m3.whole(); };
 
 // ---------------- mouse: pick, drag, pan, zoom
 function toWorld(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - r.width / 2 - view.x) / view.k, y: (e.clientY - r.top - r.height / 2 - view.y) / view.k }; }
