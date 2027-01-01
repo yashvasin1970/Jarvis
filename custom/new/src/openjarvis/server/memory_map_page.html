@@ -56,6 +56,14 @@ button.danger{color:var(--bad);border-color:#5c2430}
 .kind:hover{background:#18243a}
 .kind.off{opacity:.35}
 .kind i{width:10px;height:10px;border-radius:50%;display:inline-block}
+/* inside a ball: its topics, and a dot for each other ball */
+.kinds .list{display:flex;flex-direction:column;gap:2px;overflow:auto;max-height:max(150px,calc(100vh - 330px))}
+.balls{display:flex;gap:4px;flex-wrap:wrap;max-width:210px;border-top:1px solid var(--edge);margin-top:6px;padding-top:8px}
+.balls button{width:24px;height:24px;padding:0;border-radius:50%;border:2px solid transparent;background:none;display:grid;place-items:center}
+.balls button i{width:12px;height:12px;border-radius:50%}.balls button[aria-current=true]{border-color:var(--muted)}
+button.kind{width:100%;border:0;background:none;text-align:left}
+.kinds .new{margin-top:6px}.kinds .new[aria-pressed=true]{background:#3a3214;border-color:#ffd166;color:#ffd166}
+.step{float:right;border:none;background:none;color:var(--muted);font-size:18px;padding:0 8px}
 .kind b{margin-left:auto;font-weight:500;color:var(--muted);font-size:12px;padding-left:12px}
 .panel{position:fixed;top:64px;right:14px;width:340px;max-height:calc(100% - 80px);overflow:auto;z-index:4;
   background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:16px;backdrop-filter:blur(10px);display:none;
@@ -149,7 +157,7 @@ function Memory3D(cv, ov, o) {
   const unit = (a) => mul(a, 1 / (len(a) || 1)), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const mix = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
   let planets = [], pts = [], byId = new Map(), links = [], order = [], sig = '', sel = null, hits = null, hover = null, over = null;
-  let raw = null, nCross = 0, raf = 0, last = 0, touched = performance.now() - 2000, tween = null, on = false, fitD = 300, wide = true, dirty = true;
+  let sharp = 2, slow = 0, signs = [], raw = null, nCross = 0, raf = 0, last = 0, touched = performance.now() - 2000, tween = null, on = false, fitD = 300, wide = true, dirty = true;
   const cam = { T: [0, 0, 0], yaw: .5, pitch: .42, d: 300, fov: FOV, ox: 0, oy: 0 }, goal = { yaw: .5, pitch: .42, d: 300, fov: FOV };
   let home = null, within = null, over_ = 1;        // the planet you are in or on the way into (null: outside, round You); the one around the eye right now
   let V = {};                                       // this frame's eye and directions
@@ -200,6 +208,24 @@ function Memory3D(cv, ov, o) {
   cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); cancelAnimationFrame(raf); raf = 0; P = null; });
   cv.addEventListener('webglcontextrestored', () => { if (setup()) { upload(); ask(); } });
 
+  // ---- topics: memories about the same thing stand together (worked out here from their words; nothing leaves the device)
+  const DULL = new Set(('the and for with from that this into your you user users his her him she they them their are was were has have had not but can will would all any new old own one two three first last more most other some such than then also about after before over under out off via per his its how what when where which who why got get gets use uses used using like likes liked love loves prefer prefers preferred preference preferences want wants wanted need needs work works working make makes made making add added adding set sets setup project projects app apps application file files folder folders name names named call called details detail note notes info information thing things based including includes include included related currently current recent recently created create creates creating date dates day days week weeks month months year years time times part full version versions main list lists item items number numbers type types data test tests testing show shows shown showing run runs running open opens opened page pages check checks checked asked ask asks asking plan plans planned planning goal goals learn learning learned study studying topic topics subject subjects interest interested interests idea ideas person people place places device devices fact facts deadline deadlines jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday am pm ist rs www com https http org mentioned mention received receive sent send provided provide available several various between during while each every both few many much only just very still already yes been being does did done doing should could must let way phase term tool area creation task system form other program section part option feature request response question answer issue support access good best better high low big small long short').split(' '));
+  const wordsOf = (t) => (String(t).match(/[\p{L}][\p{L}\p{N}+#.]*[\p{L}\p{N}+#]/gu) || []).map((w) => { const l = w.toLowerCase(); return [l.length > 4 && l.endsWith('s') && !/(ss|us|is|ics)$/.test(l) ? l.slice(0, -1) : l, w]; }).filter(([l, w]) => (l.length > 2 || /^[A-Z]{2}$/.test(w)) && !DULL.has(l) && !DULL.has(w.toLowerCase()));
+  function topicsOf(list, near) {
+    const n = list.length; if (n < 14) return [{ name: '', list }]; const has = new Map(), looks = new Map();
+    list.forEach((m, i) => { const seen = new Map(), put = (text, v) => wordsOf(text).forEach(([l, w]) => { if (!seen.has(l) || seen.get(l) < v) seen.set(l, v); const k = looks.get(l) || looks.set(l, new Map()).get(l); k.set(w, (k.get(w) || 0) + 1); });
+      put(m.title, 1); (near.get(m.id) || []).forEach((t) => put(t, .6)); put((m.details || '').slice(0, 260), .3); seen.forEach((v, l) => (has.get(l) || has.set(l, new Map()).get(l)).set(i, v)); });
+    const free = new Set(list.keys()), out = [], least = Math.max(3, Math.round(n * .009)), most = Math.round(clamp(Math.sqrt(n) * .68, 3, 22)); has.forEach((at, l) => { if (at.size < least) has.delete(l); });
+    while (out.length < most) { let best = null, top = 0; for (const [l, at] of has) { let s = 0, c = 0, strong = 0; for (const [i, v] of at) if (free.has(i)) { s += v; c++; if (v === 1) strong++; } if (strong < 2 || c < least || c > n * .45) continue; if (s > top) { top = s; best = l; } }
+      if (!best) break; const mine = [...has.get(best).keys()].filter((i) => free.has(i)); mine.forEach((i) => free.delete(i)); has.delete(best); const name = [...looks.get(best)].sort((a, b) => b[1] - a[1])[0][0]; out.push({ name: name[0].toUpperCase() + name.slice(1), list: mine.map((i) => list[i]) }); }
+    if (free.size) out.push({ name: out.length ? 'Other' : '', list: [...free].map((i) => list[i]) }); return out;
+  }
+  function share(groups, slots) {                  // cut the ground into areas, one for each topic (halves of halves, so each is in one piece)
+    if (groups.length < 2) { groups[0].slots = slots; return; } const all = slots.length; let cut = 0, sum = 0; while (cut < groups.length - 1 && (!cut || sum + groups[cut].list.length / 2 < all / 2)) sum += groups[cut++].list.length;
+    let ax = 0, wide_ = -1; for (const a of [0, 2, 1]) { let lo = 9, hi = -9; for (const s of slots) { lo = Math.min(lo, s[a]); hi = Math.max(hi, s[a]); } if (hi - lo > wide_ + .05) { wide_ = hi - lo; ax = a; } }
+    slots.sort((a, b) => a[ax] - b[ax]); share(groups.slice(0, cut), slots.slice(0, sum)); share(groups.slice(cut), slots.slice(sum));
+  }
+
   // ---- where everything stands
   function data(nodes, ls) {
     raw = [nodes, ls];
@@ -211,9 +237,13 @@ function Memory3D(cv, ov, o) {
       const pull = .03 * (1 - turn / 500); for (const p of planets) p.C = [p.C[0] * (1 - pull * (wide ? 1 : 1.7)), p.C[1] * (1 - pull * (wide ? 4 : .7)), p.C[2] * (1 - pull * 1.3)];
       for (let i = 0; i < planets.length; i++) { const a = planets[i], ra = len(a.C), min = a.R + (wide ? 38 : 26); if (ra < min) a.C = mul(unit(a.C), min);
         for (let j = i + 1; j < planets.length; j++) { const b = planets[j], v = sub(b.C, a.C), l = len(v), gap = a.R + b.R + (wide ? 20 : 14) - l; if (gap > 0) { const n = mul(unit(v), gap / 2); a.C = sub(a.C, n); b.C = add(b.C, n); } } } }
+    const near = new Map(), T = new Map(nodes.map((n) => [n.id, n])); for (const l of ls) { const a = T.get(l.a), b = T.get(l.b); if (!a || !b || a.kind === 'me' || b.kind === 'me') continue; (near.get(a.id) || near.set(a.id, []).get(a.id)).push(b.title); (near.get(b.id) || near.set(b.id, []).get(b.id)).push(a.title); }
     byId = new Map(); pts = []; const me = nodes.find((n) => n.kind === 'me');
-    for (const p of planets) { p.from = pts.length; p.list.forEach((n, i) => { const y = 1 - 2 * (i + .5) / p.list.length, r = Math.sqrt(1 - y * y), t = i * 2.39996323, N = [Math.cos(t) * r, y, Math.sin(t) * r];
-      const q = { id: n.id, n, N, p, at: add(p.C, N, p.R * 1.012), s: .62 + Math.min(8, Math.max(0, (n.degree || 1) - 1)) * .14 }; pts.push(q); byId.set(n.id, q); }); p.count = pts.length - p.from; }
+    for (const p of planets) { p.from = pts.length; p.topics = p.k === 'person' ? [{ name: '', list: p.list }] : topicsOf(p.list, near);
+      share(p.topics, p.list.map((_, i) => { const y = 1 - 2 * (i + .5) / p.list.length, r = Math.sqrt(1 - y * y), t = i * 2.39996323; return [Math.cos(t) * r, y, Math.sin(t) * r]; }));
+      p.topics.forEach((g, j) => { let m = [0, 0, 0]; const c = p.col, tint = g.name === 'Other' ? c.map((v) => mix(v, .5, .45)) : j % 3 === 1 ? c.map((v) => mix(v, 1, .42)) : j % 3 === 2 ? c.map((v) => v * .72) : c;    // neighbours in lighter and darker shades
+        g.list.forEach((n, i) => { const N = g.slots[i], q = { id: n.id, n, N, p, g, c: tint, at: add(p.C, N, p.R * 1.012), s: .62 + Math.min(8, Math.max(0, (n.degree || 1) - 1)) * .14 }; m = add(m, N); pts.push(q); byId.set(n.id, q); }); g.N = unit(m); delete g.slots; });
+      p.count = pts.length - p.from; }
     if (me) byId.set(me.id, { id: me.id, n: me, N: [0, 0, 0], at: [0, 0, 0], s: 7, me: true });
     order = [...pts].sort((a, b) => b.s - a.s);
     links = ls.map((l) => ({ a: byId.get(l.a), b: byId.get(l.b), label: l.label || '' })).filter((l) => l.a && l.b && l.a !== l.b);
@@ -224,7 +254,7 @@ function Memory3D(cv, ov, o) {
     for (const p of planets) { x = Math.max(x, Math.hypot(p.C[0], p.C[2]) + p.R); y = Math.max(y, Math.abs(p.C[1]) + p.R + 6); } fitD = Math.max((y * .9 + x * .4) * f * 1.1, x * f / (w / h)) * (wide ? 1 : 1.05) + x * .3; }
   const curve = (l, t) => { const a = l.a.at, b = l.b.at, far = len(sub(b, a)), c = add(add(mul(add(a, b), .5), l.a.N, far * .32), l.b.N, far * .32), i = 1 - t; return add(add(mul(a, i * i), c, 2 * i * t), b, t * t); };
   function upload() {
-    if (!P) return; const v = []; for (const q of pts) { const st = q === sel || q === hover ? 2 : (hits && !hits.has(q.id)) || (sel && !sel.me && !sel.near.has(q.id)) ? 0 : 1, c = q.p.col; v.push(...q.at, ...q.N, ...c, q === sel ? q.s * 1.5 : q.s, st); }
+    if (!P) return; const v = []; for (const q of pts) { const st = q === sel || q === hover ? 2 : (hits && !hits.has(q.id)) || (sel && !sel.me && !sel.near.has(q.id)) ? 0 : 1, c = q.c; v.push(...q.at, ...q.N, ...c, q === sel ? q.s * 1.5 : q.s, st); }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf.ball); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.DYNAMIC_DRAW);
     const rows = [], arc = (l, same) => { const c = l.a.p.col, e = l.b.p.col; let was = null; for (let i = 0; i <= 14; i++) { const t = i / 14, x = curve(l, t), n = same ? unit(sub(x, l.a.p.C)) : [0, 0, 0], r = [...x, ...n, mix(c[0], e[0], t), mix(c[1], e[1], t), mix(c[2], e[2], t), same ? .34 : .2]; if (was) rows.push(...was, ...r); was = r; } };
     const real = links.filter((l) => !l.a.me && !l.b.me); real.filter((l) => l.a.p !== l.b.p).forEach((l) => arc(l, false));
@@ -240,6 +270,7 @@ function Memory3D(cv, ov, o) {
     within = planets.find((p) => len(sub(V.E, p.C)) < p.R) || null;
   }
   const show = (p) => { const v = sub(p, V.E), z = -dot(v, V.D); if (z < .5) return null; return { x: (dot(v, V.R) * V.F[0] / z + V.O[0] + 1) * V.w / 2, y: (1 - dot(v, V.U) * V.F[1] / z - V.O[1]) * V.h / 2, z }; };
+  const signAt = (x, y) => signs.find(({ b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3]);
   const size = (p) => (within === p ? clamp(p.R / 24, .42, 1) : 1);                // small planets: smaller balls when you stand inside
   const front = (q) => within && q.p === within ? 1 : dot(q.N, unit(sub(V.E, q.at)));
   function planetAt(x, y) { if (within) return within; const d = unit(add(add(mul(V.D, -1), V.R, (x / V.w * 2 - 1 - V.O[0]) / V.F[0]), V.U, (1 - y / V.h * 2 - V.O[1]) / V.F[1])); let best = null, bt = 1e9;
@@ -266,10 +297,10 @@ function Memory3D(cv, ov, o) {
     gl.bindBuffer(gl.ARRAY_BUFFER, b); for (let i = 0; i < 4; i++) gl.disableVertexAttribArray(i); let at = 0; for (const [n, c] of parts) { if (p.a[n] >= 0) { gl.enableVertexAttribArray(p.a[n]); gl.vertexAttribPointer(p.a[n], c, gl.FLOAT, false, stride * 4, at * 4); } at += c; } return p.u; }
   const BALL = [['p', 3], ['n', 3], ['c', 3], ['s', 2]], LINE = [['p', 3], ['n', 3], ['c', 3], ['a', 1]];
   function draw(now) {
-    raf = 0; if (!on || !P) return; const dt = Math.min(50, now - last || 16); last = now; let more = false;
+    raf = 0; if (!on || !P) return; const gap_ = now - last, dt = Math.min(50, gap_ || 16); last = now; slow = gap_ > 200 ? slow : slow * .97 + (gap_ > 45 ? .03 : 0); if (slow > .7 && sharp > 1) { sharp = Math.max(1, sharp - .5); slow = 0; /* a slow phone: softer balls, but smooth; the words stay sharp */ } let more = false;
     if (dirty) upload();
-    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1); if (!w || !h) return;
-    for (const c of [cv, ov]) if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const w = cv.clientWidth, h = cv.clientHeight, full = Math.min(2, devicePixelRatio || 1), dpr = Math.min(sharp, full); if (!w || !h) return;
+    for (const [c, r] of [[cv, dpr], [ov, full]]) if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
     if (tween) { const t = Math.min(1, (now - tween.t) / tween.ms), e = t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; const c = clamp(tween.way > 0 ? t * 1.7 : tween.way < 0 ? (t - .36) / .64 : t, 0, 1), m = c < .5 ? 4 * c * c * c : 1 - (-2 * c + 2) ** 3 / 2; cam.T = tween.T0.map((v, i) => mix(v, tween.T1[i], m)); cam.yaw = mix(tween.y0, goal.yaw, e); cam.pitch = mix(tween.p0, goal.pitch, e);
       cam.d = mix(Math.sqrt(tween.d0), Math.sqrt(goal.d), e) ** 2 + Math.sin(Math.PI * e) * tween.up; cam.fov = mix(tween.f0, goal.fov, tween.way < 0 ? Math.min(1, e * 1.6) : e); if (t >= 1) { tween = null; cam.d = goal.d; } more = true; }
     else { const idle = now - touched; if (!calm && !sel && !hits && idle > (home ? 3500 : 1500) && idle < 60000) { goal.yaw += dt * .00007; more = true; }
@@ -288,7 +319,7 @@ function Memory3D(cv, ov, o) {
       gl.uniform1f(u.faint, (home && p !== home) || (over && p !== over && !home) ? .55 : 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (!p.me) { ball(inn ? -1 : 1); if (p.lc && !sel && !hits) { const l = use('line', buf.line, LINE, 10); gl.uniform1f(l.inn, inn); gl.drawArrays(gl.LINES, p.lf, p.lc); } }
     }
-    names(dpr, light, now); if (sel && !calm && now - touched < 30000) more = true;
+    names(full, light, now); if (sel && !calm && now - touched < 30000) more = true;
     if (more) ask();
   }
   function names(dpr, light, now) {
@@ -301,6 +332,10 @@ function Memory3D(cv, ov, o) {
       if ((!must && b[1] < V.top) || b[2] < 0 || b[0] > V.w || b[3] < 0 || b[1] > V.h || used.some((u) => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1])) return false; used.push(b); c.lineWidth = 3.5; c.strokeStyle = halo; c.strokeText(t, x, y); c.fillStyle = col; c.fillText(t, x, y); return true; };
     const short = (t) => (t.length > 30 ? t.slice(0, 29) + '…' : t);
     for (const q of [sel, hover]) if (q && !q.me && front(q) > 0) { const s = show(q.at); if (!s) continue; const r = q.s * size(q.p) * (q === sel ? 1.5 : 1) * V.px / s.z; c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.arc(s.x, s.y, r + 4, 0, 7); c.stroke(); put(q.n.title.slice(0, 60), s.x, s.y - r - 15, 14, ink, 600, true); }
+    signs = []; if (within && home === within && !sel && !hits) within.topics.forEach((g, i) => { if (!g.name) return; const s = show(add(within.C, g.N, within.R)); if (!s) return;      // the name of each area, on the wall
+      const big = clamp(23 * Math.sqrt(1.3 / cam.fov), 17, 30), x = s.x, y = s.y; if (x < -80 || x > V.w + 80) return; c.font = `600 ${big}px ${face}`; const w = c.measureText(g.name).width / 2 + 13, b = [x - w, y - big * .8, x + w, y + big * .8];
+      if (b[1] < V.top || b[3] > V.h || used.some((u) => b[0] < u[2] && b[2] > u[0] && b[1] < u[3] && b[3] > u[1])) return; used.push(b); signs.push({ b, i });
+      c.fillStyle = light ? 'rgba(255,255,255,.86)' : 'rgba(6,11,22,.8)'; c.strokeStyle = within.css; c.lineWidth = 1.2; c.beginPath(); c.roundRect ? c.roundRect(b[0], b[1], b[2] - b[0], b[3] - b[1], 10) : c.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); c.fill(); c.stroke(); c.fillStyle = light ? ink : within.css; c.fillText(g.name, x, y + 1); });
     const zone = planets.map((p) => ({ p, s: show(p.C) })).filter((x) => x.s).sort((a, b) => a.s.z - b.s.z);
     const behind = (x, y, z, own) => zone.some((q) => q.p !== own && q.s.z < z && Math.hypot(q.s.x - x, q.s.y - y) < q.p.R * V.px / q.s.z);
     for (const { p, s } of zone) { const r = p.R * V.px / s.z, y = s.y - r * 1.03 - 13; if (r > V.h * .75 || home || within || behind(s.x, y, s.z, p)) continue; put(`${o.names[p.k] || p.k}  ${p.count}`, s.x, y, over === p ? 16 : 14.5, light ? ink : p.css, 600, true); }
@@ -315,23 +350,27 @@ function Memory3D(cv, ov, o) {
   const xy = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   cv.addEventListener('pointerdown', (e) => { if (e.button > 0) return; try { cv.setPointerCapture(e.pointerId); } catch {} down.set(e.pointerId, xy(e)); tap = down.size === 1 && !tween ? { ...xy(e), t: Date.now(), moved: 0 } : null; touched = performance.now(); });
   cv.addEventListener('pointermove', (e) => { const p = xy(e), old = down.get(e.pointerId);
-    if (!old) { if (e.pointerType !== 'mouse' || !V.E || tween) return; if (home) touched = performance.now(); const q = pointAt(p.x, p.y, 6), g = planetAt(p.x, p.y), pl = g && !g.me ? g : null; cv.style.cursor = q || (g && g !== within) ? 'pointer' : 'grab'; if (q !== hover || pl !== over) { hover = q; over = pl; dirty = true; ask(); } return; }
+    if (!old) { if (e.pointerType !== 'mouse' || !V.E || tween) return; if (home) touched = performance.now(); const sg = signAt(p.x, p.y), q = sg ? null : pointAt(p.x, p.y, 6), g = planetAt(p.x, p.y), pl = g && !g.me ? g : null; cv.style.cursor = sg || q || (g && g !== within) ? 'pointer' : 'grab'; if (q !== hover || pl !== over) { hover = q; over = pl; dirty = true; ask(); } return; }
     touched = performance.now(); let dx = p.x - old.x, dy = p.y - old.y;
     if (down.size === 2) { const [a, b] = [...down.values()], o1 = a === old ? b : a, d0 = Math.hypot(old.x - o1.x, old.y - o1.y), d1 = Math.hypot(p.x - o1.x, p.y - o1.y); if (d0 > 4 && d1 > 4) zoom(d0 / d1, (p.x + o1.x) / 2, (p.y + o1.y) / 2); dx /= 2; dy /= 2; }
     if (tap) tap.moved += Math.abs(dx) + Math.abs(dy); if (!tween) { const k = home ? -1.15 / V.px : .0062; goal.yaw -= dx * k; goal.pitch = clamp(goal.pitch + dy * k, -1.5, 1.5); } down.set(e.pointerId, p); ask(); });
   const up = (e) => { if (!down.delete(e.pointerId)) return; const t = tap; tap = null; if (e.type !== 'pointerup' || !t || down.size || t.moved > 9 || Date.now() - t.t > 600) return;
-    const twice = was && Date.now() - was.t < 330 && Math.hypot(was.x - t.x, was.y - t.y) < 26; was = { x: t.x, y: t.y, t: Date.now() }; const q = pointAt(t.x, t.y, e.pointerType === 'mouse' ? 6 : 16), g = planetAt(t.x, t.y);
+    const twice = was && Date.now() - was.t < 330 && Math.hypot(was.x - t.x, was.y - t.y) < 26; was = { x: t.x, y: t.y, t: Date.now() }; const sg = signAt(t.x, t.y); if (sg) return topic(sg.i); const q = pointAt(t.x, t.y, e.pointerType === 'mouse' ? 6 : 16), g = planetAt(t.x, t.y);
     if (q) return o.pick(q.id); if (sel) o.pick(null); if (g && g.me) return home ? null : o.pick('me'); if (g && g !== home) return planet(g.k); if (g && twice) return zoom(goal.fov < room() * .7 ? 9 : .5); if (!g && twice) return whole(); };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { e.preventDefault(); if (tween) return; const p = xy(e); zoom(Math.exp(clamp(e.deltaY, -240, 240) / 700), p.x, p.y); }, { passive: false });
   new ResizeObserver(() => { if (!sig || !cv.clientWidth) return; if ((cv.clientWidth >= cv.clientHeight) !== wide) { data(...raw); if (!home) goal.d = fitD; return; } const far = goal.d / fitD; fit(); if (!home) goal.d = clamp(far, .2, 1.6) * fitD; ask(); }).observe(cv);
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', ask);
   function planet(k) { const p = planets.find((x) => x.k === k); if (p) go(p, cam.yaw, 0, .01, room()); }          // in through the ground, to the middle
+  function topic(i) { const g = home && home.topics[i]; if (!g) return; const r = 2 * Math.asin(Math.sqrt(Math.min(1, g.list.length / home.count)));       // turn to an area and fill the window with it
+    go(home, Math.atan2(-g.N[0], -g.N[2]), clamp(-Math.asin(g.N[1]), -1.5, 1.5), .01, clamp(r * 1.9, .5, room() * .9)); }
   function whole() { go(null, cam.yaw, .42, fitD, FOV); }
-  return { data, select, planet, whole, inside: () => (home ? home.k : null),
+  return { data, select, planet, whole, topic, zoom, topics: () => (home ? home.topics.map((g) => ({ name: g.name, count: g.list.length })) : []),
+    topicOf: (id) => { const q = byId.get(id); return q && q.g ? q.g.name : ''; },
+    next(id, step) { const q = byId.get(id); if (!q || q.me) return null; const i = pts.indexOf(q) - q.p.from; return pts[q.p.from + (i + step + q.p.count) % q.p.count].id; }, inside: () => (home ? home.k : null),
     look() { return { yaw: goal.yaw, pitch: goal.pitch, busy: !!tween || down.size > 0 }; }, turn(yaw, pitch) { if (tween) return; goal.yaw = yaw; goal.pitch = clamp(pitch, -1.5, 1.5); touched = performance.now(); ask(); },
     hits(s) { if (s === hits || (s && hits && s.size === hits.size && [...s].every((x) => hits.has(x)))) return; hits = s; dirty = true; touched = performance.now(); ask(); },
-    run(v) { on = v; if (v) { last = 0; ask(); } else { cancelAnimationFrame(raf); raf = 0; } }, state: () => ({ home: home && home.k, within: within && within.k, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, d: cam.d, fitD, sel: sel && sel.id, moving: !!raf, at: (id) => show(byId.get(id).at), planets: planets.map((p) => ({ k: p.k, R: p.R, ...show(p.C) })) }) };
+    run(v) { on = v; if (v) { last = 0; sharp = 2; slow = 0; ask(); } else { cancelAnimationFrame(raf); raf = 0; } }, state: () => ({ home: home && home.k, within: within && within.k, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, d: cam.d, fitD, sel: sel && sel.id, moving: !!raf, at: (id) => show(byId.get(id).at), planets: planets.map((p) => ({ k: p.k, R: p.R, ...show(p.C) })) }) };
 }
 /*END MAP3D*/
 
@@ -369,7 +408,12 @@ async function load(keepSel) {
 }
 function paintKinds() {
   const counts = {}; nodes.forEach((n) => counts[n.kind] = (counts[n.kind] || 0) + 1);
-  const box = $('kinds'), in3d = mode === '3d'; box.innerHTML = `<div class="h">${in3d ? 'Go to' : 'Show'}</div>`;
+  const box = $('kinds'), in3d = mode === '3d'; const k0 = in3d && m3.inside(), tops = k0 ? m3.topics().filter((x) => x.name) : []; box.innerHTML = `<div class="h">${k0 ? (tops.length ? 'Topics in ' + esc(KINDS[k0]) : 'Go to') : in3d ? 'Go to' : 'Show'}</div>`;
+  if (tops.length) {
+    const list = document.createElement('div'); list.className = 'list'; m3.topics().forEach((x, i) => { if (!x.name) return; const b = document.createElement('button'); b.className = 'kind'; b.innerHTML = `<span>${esc(x.name)}</span><b>${x.count}</b>`; b.onclick = () => { closePanel(); m3.topic(i); }; list.append(b); });
+    const balls = document.createElement('div'); balls.className = 'balls'; for (const [k, name] of Object.entries(KINDS)) { if (k === 'me' || !counts[k]) continue; const b = document.createElement('button'); b.title = b.ariaLabel = name; b.setAttribute('aria-current', k === k0); b.innerHTML = `<i style="background:${COLORS[k]}"></i>`; b.onclick = () => { closePanel(); m3.planet(k); }; balls.append(b); }
+    box.append(list, balls); box.style.display = ''; return paintNew(box);
+  }
   for (const [k, name] of Object.entries(KINDS)) {
     if (k === 'me' || !counts[k]) continue;
     const el = document.createElement('div'); el.className = 'kind' + (!in3d && hidden.has(k) ? ' off' : '');
@@ -378,6 +422,16 @@ function paintKinds() {
     box.append(el);
   }
   if (box.children.length === 1) box.style.display = 'none'; else box.style.display = '';
+  if (in3d) paintNew(box);
+}
+// what was added in the last seven days
+let newOnly = false;
+const isNew = (n) => n.kind !== 'me' && n.created && Date.now() - n.created * (n.created < 1e12 ? 1000 : 1) < 7 * 864e5;
+function paintNew(box) {
+  const list = nodes.filter(isNew).sort((a, b) => b.created - a.created); if (!list.length) return;
+  const b = document.createElement('button'); b.className = 'new'; b.textContent = `New this week (${list.length})`; b.setAttribute('aria-pressed', newOnly);
+  b.onclick = () => { newOnly = !newOnly; b.setAttribute('aria-pressed', newOnly); $('search').value = query = ''; m3.hits(newOnly ? new Set(list.map((n) => n.id)) : null); closePanel(); newOnly ? paintFound(list, `${list.length} new this week, newest first`) : $('found').hidden = true; };
+  box.append(b);
 }
 function fillTitles() { $('titles').innerHTML = nodes.map((n) => `<option value="${esc(n.title)}">`).join(''); }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -467,9 +521,9 @@ const m3 = Memory3D($('globe'), $('names'), { colors: COLORS, get names() { retu
   where: () => whereAmI(),
   pick(id) { $('found').hidden = true; const n = id === 'me' ? nodes.find((x) => x.kind === 'me') : byId.get(id); n ? openPanel(n) : closePanel(); } });
 function whereAmI() {                                // inside a planet or outside, and what the mouse does there
-  const in3d = mode === '3d', k = in3d ? m3.inside() : null, box = $('inside'); box.hidden = !k; $('wholeBtn').hidden = !in3d || !!k;
+  const in3d = mode === '3d', k = in3d ? m3.inside() : null, box = $('inside'); if (nodes.length) paintKinds(); box.hidden = !k; $('wholeBtn').hidden = !in3d || !!k;
   if (k) { box.querySelector('i').style.background = COLORS[k]; box.querySelector('span').textContent = `You are inside ${KINDS[k]}, ${nodes.filter((n) => n.kind === k).length} memories`; }
-  $('helpText').textContent = k ? 'Drag to look around · scroll to zoom · click a memory' : in3d ? 'Drag to turn · scroll to zoom · click a planet to go inside' : 'Click a memory to see it · drag to move · scroll to zoom';
+  $('helpText').textContent = k ? 'Drag to look around · scroll to zoom · click a topic or a memory' : in3d ? 'Drag to turn · scroll to zoom · click a planet to go inside' : 'Click a memory to see it · drag to move · scroll to zoom';
 }
 function setMode(m) {
   mode = m3 && m !== 'flat' ? '3d' : 'flat'; const in3d = mode === '3d';
@@ -523,7 +577,8 @@ function openPanel(n) {
   const when = n.updated ? new Date(n.updated * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   const nb = neighbours(n).sort((a, b) => a.o.title.localeCompare(b.o.title));
   p.innerHTML = `<button class="close" id="pClose" aria-label="Close">×</button>
-    <div class="k" style="color:${COLORS[n.kind]}">${esc(KINDS[n.kind] || n.kind)}</div>
+    ${mode === '3d' && n.kind !== 'me' ? '<button class="step" data-step="1" aria-label="Next memory" title="Next">›</button><button class="step" data-step="-1" aria-label="Previous memory" title="Previous">‹</button>' : ''}
+    <div class="k" style="color:${COLORS[n.kind]}">${esc(KINDS[n.kind] || n.kind)}${m3 && m3.topicOf(n.id) ? ', ' + esc(m3.topicOf(n.id)) : ''}</div>
     <h2>${esc(n.title)}</h2>
     ${n.details ? `<div class="d">${esc(n.details)}</div>` : ''}
     <div class="src">${esc(src)}${when ? ' · ' + when : ''}</div>
@@ -537,7 +592,7 @@ function openPanel(n) {
     <label class="f" for="eKind">Kind</label><select id="eKind">${Object.entries(KINDS).filter(([k]) => k !== 'me').map(([k, v]) => `<option value="${k}"${k === n.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>
     <label class="f" for="eDetails">Details</label><textarea id="eDetails" maxlength="4000">${esc(n.details)}</textarea>
     <div class="row"><button class="danger" id="eForget">Forget this</button><button class="main" id="eSave">Save</button></div>`}`;
-  $('pClose').onclick = closePanel;
+  $('pClose').onclick = closePanel; p.querySelectorAll('.step').forEach((b) => b.onclick = () => { const o = byId.get(m3.next(n.id, +b.dataset.step)); if (o) { openPanel(o); p.querySelector(`[data-step="${b.dataset.step}"]`).focus(); } });
   p.querySelectorAll('.conn').forEach((el) => el.onclick = (e) => { if (e.target.dataset.unlink) return; const o = byId.get(+el.dataset.id); if (o) openPanel(o); });
   p.querySelectorAll('[data-unlink]').forEach((b) => b.onclick = async () => {
     try { await api(`/v1/memory-map/link?a=${n.id}&b=${b.dataset.unlink}`, { method: 'DELETE' }); await load(true); } catch (e) { toast(e.message); } });
@@ -578,13 +633,17 @@ $('search').oninput = () => {
   const list = query ? nodes.filter((n) => n.kind !== 'me' && matches(n)) : [], box = $('found');
   if (m3) m3.hits(query ? new Set(list.map((n) => n.id)) : null);
   const inTitle = (n) => n.title.toLowerCase().includes(query); list.sort((a, b) => inTitle(b) - inTitle(a) || b.degree - a.degree);
-  box.hidden = !query; box.innerHTML = list.slice(0, 12).map((n) => `<button data-id="${n.id}"><i style="background:${COLORS[n.kind]}"></i><span>${esc(n.title)}</span><small>${esc(KINDS[n.kind] || n.kind)}</small></button>`).join('')
-    + `<p>${list.length ? list.length + ' found' : 'Nothing matches.'}</p>`;
-  box.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { box.hidden = true; const n = byId.get(+b.dataset.id); if (n) { hidden.delete(n.kind); view.x = -n.x * view.k; view.y = -n.y * view.k; openPanel(n); } });
+  newOnly = false; document.querySelectorAll('.kinds .new').forEach((b) => b.setAttribute('aria-pressed', false));
+  if (!query) { box.hidden = true; return; } paintFound(list, list.length ? list.length + ' found' : 'Nothing matches.');
 };
+function paintFound(list, line) {
+  const box = $('found'); box.hidden = false; box.scrollTop = 0; box.innerHTML = list.slice(0, 40).map((n) => `<button data-id="${n.id}"><i style="background:${COLORS[n.kind]}"></i><span>${esc(n.title)}</span><small>${esc(KINDS[n.kind] || n.kind)}</small></button>`).join('')
+    + `<p>${esc(line)}</p>`;
+  box.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => { box.hidden = true; const n = byId.get(+b.dataset.id); if (n) { hidden.delete(n.kind); view.x = -n.x * view.k; view.y = -n.y * view.k; openPanel(n); } });
+}
 $('search').onfocus = () => { if (query) $('found').hidden = false; };
 $('search').onkeydown = (e) => { if (e.key === 'Enter') { const b = $('found').querySelector('[data-id]'); if (b) b.click(); } };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.find')) $('found').hidden = true; });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.find,.kinds')) $('found').hidden = true; });
 // 2026-12-08 "take memory from everywhere": chats, documents, Gmail, calendar, other AIs' exports
 async function watchGather() {
   const b = $('learnBtn'); b.disabled = true;
@@ -605,6 +664,11 @@ $('learnBtn').onclick = async () => {
   try { await api('/v1/memory-map/gather', { method: 'POST' }); toast('Gathering from your chats, documents, Gmail and anything in Memory import (WhatsApp, Instagram…)'); watchGather(); }
   catch (e) { toast(e.message); }
 };
+document.addEventListener('keydown', (e) => {              // arrow keys look around, + and - zoom
+  if (mode !== '3d' || e.ctrlKey || e.altKey || e.metaKey || e.target.closest('input,textarea,select,.modal.open')) return;
+  const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key], g = m3.look(), s = m3.inside() ? -.22 : .22;
+  if (way) { e.preventDefault(); m3.turn(g.yaw + way[0] * s, g.pitch + way[1] * s); } else if (e.key === '+' || e.key === '=') m3.zoom(.8); else if (e.key === '-') m3.zoom(1.25);
+});
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('modal').classList.remove('open'); $('found').hidden = true; if (selected) closePanel(); else if (mode === '3d') m3.whole(); } });
 
 setMode(localStorage.getItem('memory-map-view') || '3d');

@@ -2,6 +2,14 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2027.1.1] - 2027-01-01
+
+### Added
+- Topics in the 3D memory map: inside a planet, memories about the same thing stand together under a sign. Click a sign, or a name
+  in the list, to turn to it. The topics are worked out in the browser; nothing is sent anywhere.
+- "New this week" in the 3D map, previous and next on an open memory, and a dot for every other planet to jump straight to it.
+- Arrow keys look around; + and - zoom. On a slow computer the planets get a little softer so that the map stays smooth.
+
 ## [2026.12.31.4] - 2026-12-31
 
 ### Added
