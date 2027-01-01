@@ -27,6 +27,20 @@ export function answerCard(text: string): void {
   useAppStore.getState().requestResend(text.trim());
 }
 
+/** A question handed over by the memory map page (2027-01-01, "Ask Jarvis" and "Quiz me"): asked once, in a new chat. */
+export function takeHandedQuestion(): void {
+  const raw = sessionStorage.getItem('jarvis-ask');
+  if (!raw) return;
+  sessionStorage.removeItem('jarvis-ask');
+  try {
+    const q = JSON.parse(raw);
+    if (typeof q.content !== 'string' || !q.content.trim() || !(Date.now() - q.at < 120_000)) return;
+    const s = useAppStore.getState();
+    s.startNewChat();
+    s.requestResend(q.content, typeof q.apiContent === 'string' ? q.apiContent : undefined);
+  } catch { /* not a question */ }
+}
+
 /** Replace a question you sent and answer it again (later messages are dropped). */
 export function editQuestion(messageId: string, newText: string): void {
   const text = newText.trim();

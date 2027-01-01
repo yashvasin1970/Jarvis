@@ -407,7 +407,7 @@ index ed886b0..8776485 100644
    );
  }
 diff --git a/frontend/src/components/Chat/InputArea.tsx b/frontend/src/components/Chat/InputArea.tsx
-index 79a0849..9b01440 100644
+index 79a0849..f019aca 100644
 --- a/frontend/src/components/Chat/InputArea.tsx
 +++ b/frontend/src/components/Chat/InputArea.tsx
 @@ -1,6 +1,11 @@
@@ -427,7 +427,7 @@ index 79a0849..9b01440 100644
    resolveChatEngine,
  } from '../../lib/chat-telemetry';
  import { MicButton } from './MicButton';
-+import { askAsText } from '../../lib/askCard';
++import { askAsText, quizAnswer } from '../../lib/askCard';
 +import { habit, nextMessage } from '../../lib/nextMessage';
 +import { LensIcon, ScreenIcon } from './VisionIcons';
  import { useSpeech } from '../../hooks/useSpeech';
@@ -595,7 +595,7 @@ index 79a0849..9b01440 100644
 +  // and what Jarvis gets - without touching what's typed in the box or attached to it.
 +  const sendMessage = useCallback(async (override?: unknown, forceChat = false, lens?: Attachment,
 +    preset?: { content: string; apiContent?: string }) => {
-+    const typed = preset ? preset.content : (typeof override === 'string' ? override : input).trim();
++    const typed = quizAnswer(preset ? preset.content : (typeof override === 'string' ? override : input).trim(), useAppStore.getState().messages.slice(-1)[0]?.content);
 +    const research = deepResearch && !forceChat;
 +    if (!preset && attachments.some((a) => a.uploading)) {
 +      toast('Still attaching your file - one moment.');
@@ -3584,19 +3584,22 @@ index e9cfb12..b1a6564 100644
  ];
  
 diff --git a/frontend/src/pages/ChatPage.tsx b/frontend/src/pages/ChatPage.tsx
-index b7742aa..8957e7e 100644
+index b7742aa..83cf0ac 100644
 --- a/frontend/src/pages/ChatPage.tsx
 +++ b/frontend/src/pages/ChatPage.tsx
-@@ -1,16 +1,13 @@
+@@ -1,16 +1,16 @@
++import { useEffect } from 'react';
  import { ChatArea } from '../components/Chat/ChatArea';
 -import { SystemPanel } from '../components/Chat/SystemPanel';
 -import { useAppStore } from '../lib/store';
++import { takeHandedQuestion } from '../lib/chatControls';
  
 +// Local change: the System panel (session, device, cost comparison,
 +// leaderboard) lives in Settings > System instead of a right-hand column.
  export function ChatPage() {
 -  const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
 -
++  useEffect(() => takeHandedQuestion(), []);
    return (
      <div className="flex h-full overflow-hidden">
        <div className="flex-1 min-w-0">

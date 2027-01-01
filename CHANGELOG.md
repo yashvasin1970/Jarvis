@@ -2,6 +2,14 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2027.1.1.2] - 2027-01-01
+
+### Added
+- "Ask Jarvis" in the 3D memory map: about the topic in view, the whole planet or one memory. A new chat opens and he answers from
+  those memories.
+- "Quiz me" on the topics in Studies and Facts: five questions, one at a time, on cards you can click, with a running score and what
+  to revise. The app mixes the options and hides any hint, and typing a letter picks the option shown there.
+
 ## [2027.1.1] - 2027-01-01
 
 ### Added
