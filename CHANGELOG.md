@@ -2,6 +2,11 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2027.1.1.3] - 2027-01-01
+
+### Removed
+- "Get started" in the More menu of the PC app. The page itself is still at `/get-started`.
+
 ## [2027.1.1.2] - 2027-01-01
 
 ### Added

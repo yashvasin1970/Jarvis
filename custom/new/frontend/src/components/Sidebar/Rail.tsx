@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
-  BarChart3, Bot, Brain, Check, Database, Ellipsis, MessageCircle, Plug, Rocket, ScrollText, Settings, Sparkles, Sunrise,
+  BarChart3, Bot, Brain, Check, Database, Ellipsis, MessageCircle, Plug, ScrollText, Settings, Sparkles, Sunrise,
 } from 'lucide-react';
 import { JarvisMark } from '../JarvisMark';
 import { useAppStore } from '../../lib/store';
@@ -24,7 +24,6 @@ const MORE_PAGES = [
   { to: '/data-sources', icon: Database, label: 'Data sources' },
   { to: '/agents', icon: Bot, label: 'Agents' },
   { to: '/logs', icon: ScrollText, label: 'Logs' },
-  { to: '/get-started', icon: Rocket, label: 'Get started' },
 ];
 
 export function Rail() {
