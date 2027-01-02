@@ -3,8 +3,8 @@
 Made automatically from the source in the installer, so upstream OpenJarvis and this project's work can be told apart.
 
 - **Upstream:** [OpenJarvis at 324c9c3ac6](https://github.com/open-jarvis/OpenJarvis/tree/324c9c3ac61bff07a0d99b715a7511dcd78600c4)
-- **New files:** 90, in [`new/`](new)
-- **Changed upstream files:** 77, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
+- **New files:** 91, in [`new/`](new)
+- **Changed upstream files:** 82, in [`changes-to-openjarvis.patch`](changes-to-openjarvis.patch)
 - **Separate programs** (voice bar, buddy, PC, picture and Google tools) are in [`installer/app/`](../Jarvis%20for%20GitHub/installer/app)
 
 These are copies for reading. The installer uses `installer/source/jarvis-source.zip`.
@@ -76,6 +76,12 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 | File | What it does |
 |---|---|
 | [`calm.css`](new/frontend/src/styles/calm.css) | the "Calm" look. |
+
+### `src/openjarvis`
+
+| File | What it does |
+|---|---|
+| [`_python_backends.py`](new/src/openjarvis/_python_backends.py) | Plain Python stand-ins for the compiled ``openjarvis_rust`` extension (local, 2027-01-02). |
 
 ### `src/openjarvis/server`
 
@@ -193,6 +199,7 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `frontend/vite.config.ts`
 - `pyproject.toml`
 - `src/openjarvis/__init__.py`
+- `src/openjarvis/_rust_bridge.py`
 - `src/openjarvis/agents/executor.py`
 - `src/openjarvis/agents/hybrid/_openai_retry.py`
 - `src/openjarvis/agents/monitor_operative.py`
@@ -213,7 +220,10 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `src/openjarvis/prompt/builder.py`
 - `src/openjarvis/scheduler/scheduler.py`
 - `src/openjarvis/scheduler/tools.py`
+- `src/openjarvis/security/capabilities.py`
 - `src/openjarvis/security/file_policy.py`
+- `src/openjarvis/security/rate_limiter.py`
+- `src/openjarvis/security/scanner.py`
 - `src/openjarvis/server/agent_manager_routes.py`
 - `src/openjarvis/server/api_routes.py`
 - `src/openjarvis/server/app.py`
@@ -229,4 +239,5 @@ These are copies for reading. The installer uses `installer/source/jarvis-source
 - `src/openjarvis/tools/pdf_tool.py`
 - `src/openjarvis/tools/shell_exec.py`
 - `src/openjarvis/tools/storage/__init__.py`
+- `src/openjarvis/tools/storage/sqlite.py`
 - `src/openjarvis/tools/web_search.py`

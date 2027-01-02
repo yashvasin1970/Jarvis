@@ -4146,6 +4146,28 @@ index 2b87f32..2a0dc6c 100644
  from importlib.metadata import PackageNotFoundError
  from importlib.metadata import version as _pkg_version
  from typing import TYPE_CHECKING, Any
+diff --git a/src/openjarvis/_rust_bridge.py b/src/openjarvis/_rust_bridge.py
+index 5b96b68..8e3cf57 100644
+--- a/src/openjarvis/_rust_bridge.py
++++ b/src/openjarvis/_rust_bridge.py
+@@ -32,6 +32,17 @@ def get_rust_module() -> _types.ModuleType:
+     return openjarvis_rust
+ 
+ 
++def backend(name: str):
++    """The compiled class *name*, or its plain Python stand-in when the extension is missing or blocked by Windows
++    (local, 2027-01-02: Smart App Control can start blocking it from one day to the next)."""
++    try:
++        return getattr(get_rust_module(), name)
++    except ImportError:
++        from openjarvis import _python_backends
++
++        return getattr(_python_backends, name)
++
++
+ def _detect_rust() -> bool:
+     """Return ``True`` if the compiled ``openjarvis_rust`` extension is importable.
+ 
 diff --git a/src/openjarvis/agents/executor.py b/src/openjarvis/agents/executor.py
 index e04a6b9..659512c 100644
 --- a/src/openjarvis/agents/executor.py
@@ -6325,6 +6347,23 @@ index f846a58..b807b7a 100644
              return ToolResult(
                  tool_name="list_scheduled_tasks",
                  content=json.dumps(items, default=str),
+diff --git a/src/openjarvis/security/capabilities.py b/src/openjarvis/security/capabilities.py
+index dc8f529..73d139c 100644
+--- a/src/openjarvis/security/capabilities.py
++++ b/src/openjarvis/security/capabilities.py
+@@ -65,10 +65,9 @@ class CapabilityPolicy:
+         self._policies: Dict[str, AgentPolicy] = {}
+         self._default_deny = default_deny
+ 
+-        from openjarvis._rust_bridge import get_rust_module
++        from openjarvis._rust_bridge import backend
+ 
+-        _rust = get_rust_module()
+-        self._rust_impl = _rust.CapabilityPolicy(default_deny=default_deny)
++        self._rust_impl = backend("CapabilityPolicy")(default_deny=default_deny)
+ 
+         if policy_path:
+             self._load_file(Path(policy_path))
 diff --git a/src/openjarvis/security/file_policy.py b/src/openjarvis/security/file_policy.py
 index a1ca007..b30d0a9 100644
 --- a/src/openjarvis/security/file_policy.py
@@ -6338,6 +6377,56 @@ index a1ca007..b30d0a9 100644
          check = _is_sensitive_file_py
  
      return any(check(str(candidate)) for candidate in _paths_for_policy(Path(path)))
+diff --git a/src/openjarvis/security/rate_limiter.py b/src/openjarvis/security/rate_limiter.py
+index ed25899..21e8f05 100644
+--- a/src/openjarvis/security/rate_limiter.py
++++ b/src/openjarvis/security/rate_limiter.py
+@@ -67,10 +67,9 @@ class RateLimiter:
+         self._buckets: Dict[str, TokenBucket] = {}
+         self._lock = threading.Lock()
+ 
+-        from openjarvis._rust_bridge import get_rust_module
++        from openjarvis._rust_bridge import backend
+ 
+-        _rust = get_rust_module()
+-        self._rust_impl = _rust.RateLimiter(
++        self._rust_impl = backend("RateLimiter")(
+             requests_per_minute=self._config.requests_per_minute,
+             burst_size=self._config.burst_size,
+         )
+diff --git a/src/openjarvis/security/scanner.py b/src/openjarvis/security/scanner.py
+index 8f7ab03..6c7d375 100644
+--- a/src/openjarvis/security/scanner.py
++++ b/src/openjarvis/security/scanner.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from typing import Dict, Tuple
+ 
+-from openjarvis._rust_bridge import get_rust_module, scan_result_from_json
++from openjarvis._rust_bridge import backend, scan_result_from_json
+ from openjarvis.security._stubs import BaseScanner
+ from openjarvis.security.types import ScanResult, ThreatLevel
+ 
+@@ -19,8 +19,7 @@ class SecretScanner(BaseScanner):
+     scanner_id = "secrets"
+ 
+     def __init__(self) -> None:
+-        _rust = get_rust_module()
+-        self._rust_impl = _rust.SecretScanner()
++        self._rust_impl = backend("SecretScanner")()
+ 
+     PATTERNS: Dict[str, Tuple[str, ThreatLevel, str]] = {
+         "openai_key": (
+@@ -95,8 +94,7 @@ class PIIScanner(BaseScanner):
+     scanner_id = "pii"
+ 
+     def __init__(self) -> None:
+-        _rust = get_rust_module()
+-        self._rust_impl = _rust.PIIScanner()
++        self._rust_impl = backend("PIIScanner")()
+ 
+     PATTERNS: Dict[str, Tuple[str, ThreatLevel, str]] = {
+         "email": (
 diff --git a/src/openjarvis/server/agent_manager_routes.py b/src/openjarvis/server/agent_manager_routes.py
 index 26fccce..fde53bd 100644
 --- a/src/openjarvis/server/agent_manager_routes.py
@@ -8203,6 +8292,33 @@ index c0e71de..52ce806 100644
  
  try:
      import openjarvis.tools.storage.hybrid  # noqa: F401
+diff --git a/src/openjarvis/tools/storage/sqlite.py b/src/openjarvis/tools/storage/sqlite.py
+index c468fde..e3e2a04 100644
+--- a/src/openjarvis/tools/storage/sqlite.py
++++ b/src/openjarvis/tools/storage/sqlite.py
+@@ -42,18 +42,14 @@ class SQLiteMemory(MemoryBackend):
+ 
+         self._db_path = str(db_path)
+ 
+-        from openjarvis._rust_bridge import get_rust_module
++        from openjarvis._rust_bridge import backend
+ 
+-        # The Rust backend is mandatory and there is no Python fallback. When
+-        # the extension is missing from *this* venv, ``get_rust_module`` raises
+-        # ImportError; translate it into a clear, actionable error so callers
+-        # never degrade to a misleading "Failed to index path" or a silent
+-        # no-op (see #502).
++        # Local (2027-01-02): without the extension (missing, or blocked by Windows) the same database is used
++        # through plain Python. Only if that fails too is the memory unavailable (see #502).
+         try:
+-            _rust = get_rust_module()
++            self._rust_impl = backend("SQLiteMemory")(self._db_path)
+         except ImportError as exc:
+             raise MemoryBackendUnavailable() from exc
+-        self._rust_impl = _rust.SQLiteMemory(self._db_path)
+         self._conn = None  # type: ignore[assignment]
+ 
+     def _create_tables(self) -> None:
 diff --git a/src/openjarvis/tools/web_search.py b/src/openjarvis/tools/web_search.py
 index 0e69d25..1cdbe71 100644
 --- a/src/openjarvis/tools/web_search.py

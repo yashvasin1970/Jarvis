@@ -2,6 +2,16 @@
 
 What changed in Jarvis, newest first. Versions are dates.
 
+## [2027.1.2] - 2027-01-02
+
+### Added
+- Quizzes are remembered. Each topic in the memory map shows your last result, and the next quiz starts with the questions you got
+  wrong. The PC and the phone share the results (`data/memory-quiz.json`, on your PC).
+
+### Fixed
+- "Memory: HTTP 503": Windows' Smart App Control can start blocking the compiled `openjarvis_rust` file. The long-term memory, the scan
+  for secrets, the permissions and the rate limit now go on in plain Python, with the same database and the same answers.
+
 ## [2027.1.1.3] - 2027-01-01
 
 ### Removed

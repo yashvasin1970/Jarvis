@@ -1691,6 +1691,46 @@ def delete_node(nid: int, request: Request) -> dict:
     return {"ok": bool(title), "title": title}
 
 
+# Quiz results (2027-01-02): "Quiz me" on the PC and on the phone read them from their chats and keep them together here.
+QUIZ = DATA / "memory-quiz.json"
+_quiz_lock = threading.Lock()
+
+
+def _quiz_entry(e) -> dict | None:
+    try:
+        of, right, at = int(e["of"]), int(e["right"]), int(e["at"])
+        eid, topic = str(e["id"])[:80], _clean(str(e["topic"]), 120)
+        qs = [{"q": _clean(str(x["q"]), 300), "ok": bool(x["ok"])} for x in e["qs"][:20]]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return {"id": eid, "topic": topic, "at": at, "right": right, "of": of, "qs": qs} if eid and topic and 0 <= right <= of <= 20 else None
+
+
+def merge_quizzes(new: list) -> list[dict]:
+    with _quiz_lock:
+        try:
+            old = json.loads(QUIZ.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = []
+        both = {e["id"]: e for e in old}
+        both.update({e["id"]: e for e in map(_quiz_entry, new[:300]) if e})
+        log = sorted(both.values(), key=lambda e: e["at"])[-300:]
+        if log != old:
+            DATA.mkdir(exist_ok=True)
+            tmp = QUIZ.with_suffix(".tmp")
+            tmp.write_text(json.dumps(log, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(QUIZ)
+    return log
+
+
+@router.post("/v1/memory-map/quiz")
+async def quizzes(request: Request) -> dict:
+    _guard(request)
+    b = await request.json()
+    new = b.get("log") if isinstance(b, dict) else None
+    return {"log": merge_quizzes(new if isinstance(new, list) else [])}
+
+
 @router.post("/v1/memory-map/link")
 async def add_link(request: Request) -> dict:
     _guard(request)
